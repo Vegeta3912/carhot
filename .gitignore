@@ -7,6 +7,9 @@ dist/
 .DS_Store
 .data/
 
+# 本地导出的单页快照（scripts/snapshot-page.ts 的产物）
+output/
+
 # Web production build
 apps/web/build/
 apps/web/.react-router/

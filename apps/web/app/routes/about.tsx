@@ -130,6 +130,19 @@ function QrCard({ src, kind, title, note }: { src: string; kind: string; title: 
   );
 }
 
+/** 作者介绍里的邮箱自动变成可点的 mailto，其余文字原样输出。 */
+function linkifyEmail(line: string) {
+  return line.split(/([\w.+-]+@[\w-]+\.[\w.-]+)/g).map((part, i) =>
+    /^[\w.+-]+@[\w-]+\.[\w.-]+$/.test(part) ? (
+      <a key={i} href={`mailto:${part}`} className="text-accent hover:underline">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 /**
  * The optional maker block (ABOUT.maker): a greeting on the left, the contact codes that are set on the
  * right. Without the contact settings (the api did not answer) the codes stay out, as the figures do.
@@ -151,7 +164,7 @@ function Maker({ maker, contact }: { maker: NonNullable<typeof ABOUT.maker>; con
         </h2>
         <div className="mt-5 space-y-4 text-[15.5px] leading-[1.9] text-ink-2 xl:text-[16.5px]">
           {maker.greeting.map((line) => (
-            <p key={line}>{line}</p>
+            <p key={line}>{linkifyEmail(line)}</p>
           ))}
           <p className="text-ink-3">
             它一直在改，改了什么都写在

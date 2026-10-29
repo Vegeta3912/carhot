@@ -1,105 +1,204 @@
 {
-  "$comment": "示范信源：首次启动时导入（scripts/seed.ts），已存在的不会被覆盖。之后在后台“信源”里新建、修改和暂停。字段说明见 docs/customize.md。",
+  "$comment": "示范信源：首次启动时导入（scripts/seed.ts），已存在的不会被覆盖。之后在后台“信源”里新建、修改和暂停。字段说明见 docs/customize.md。这些都是免费 RSS；国内一手信息多在官网和公众号，可在后台按文档补（公众号需要极致了 key）。",
   "sources": [
     {
-      "id": "rss-openai-news",
-      "name": "OpenAI News",
+      "id": "rss-cnevpost",
+      "name": "CnEVPost",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://openai.com/news/rss.xml",
+        "feedUrl": "https://cnevpost.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
-      "owner_entity_id": "openai",
+      "tier": "T2",
+      "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方"
+        "媒体",
+        "中国"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-google-deepmind",
-      "name": "Google DeepMind",
+      "id": "rss-carnewschina",
+      "name": "CarNewsChina",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://deepmind.google/blog/rss.xml",
+        "feedUrl": "https://carnewschina.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
-      "owner_entity_id": "google",
+      "tier": "T2",
+      "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方"
+        "媒体",
+        "中国"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-google-research",
-      "name": "Google Research",
+      "id": "rss-electrek",
+      "name": "Electrek",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://research.google/blog/rss/",
+        "feedUrl": "https://electrek.co/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
-      "owner_entity_id": "google",
+      "tier": "T2",
+      "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方",
-        "研究"
+        "媒体"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-hugging-face",
-      "name": "Hugging Face Blog",
+      "id": "rss-techcrunch-transportation",
+      "name": "TechCrunch · Transportation",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://huggingface.co/blog/feed.xml",
+        "feedUrl": "https://techcrunch.com/category/transportation/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
-      "owner_entity_id": "hugging-face",
+      "tier": "T2",
+      "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方",
-        "开源"
+        "媒体"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-microsoft-research",
-      "name": "Microsoft Research",
+      "id": "rss-ars-technica-cars",
+      "name": "Ars Technica · Cars",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://www.microsoft.com/en-us/research/feed/",
+        "feedUrl": "https://arstechnica.com/cars/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
-      "owner_entity_id": "microsoft",
+      "tier": "T2",
+      "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方",
-        "研究"
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-the-verge-transportation",
+      "name": "The Verge · Transportation",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.theverge.com/rss/transportation/index.xml",
+        "_aihot": {
+          "initialBackfillLimit": 8
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-car-and-driver",
+      "name": "Car and Driver",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.caranddriver.com/rss/all.xml",
+        "_aihot": {
+          "initialBackfillLimit": 8
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-jalopnik",
+      "name": "Jalopnik",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.jalopnik.com/feed/",
+        "_aihot": {
+          "initialBackfillLimit": 8
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-the-drive",
+      "name": "The Drive",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.thedrive.com/feed",
+        "_aihot": {
+          "initialBackfillLimit": 8
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-carscoops",
+      "name": "Carscoops",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://www.carscoops.com/feed/",
+        "_aihot": {
+          "initialBackfillLimit": 8
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
@@ -110,6 +209,21 @@
       "kind": "rss",
       "config": {
         "feedUrl": "https://blogs.nvidia.com/feed/",
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "call of duty",
+            "gaming",
+            "laptop",
+            "workstation",
+            "geforce",
+            "dementia",
+            "medical",
+            "financial services",
+            "ai factory",
+            "cybersecurity",
+            "quantum"
+          ]
+        },
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -117,7 +231,7 @@
       "tier": "T1",
       "owner_entity_id": "nvidia",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
         "官方"
       ],
@@ -125,92 +239,169 @@
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-aws-ml",
-      "name": "AWS Machine Learning Blog",
+      "id": "rss-electrive",
+      "name": "Electrive",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://aws.amazon.com/blogs/machine-learning/feed/",
+        "feedUrl": "https://www.electrive.com/feed/",
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "evtol",
+            "electric flight",
+            "aircraft",
+            "seaglider",
+            "flight",
+            "airline"
+          ]
+        },
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
+      "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方",
-        "教程"
+        "媒体",
+        "欧洲"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-github-ai",
-      "name": "GitHub Blog · AI & ML",
+      "id": "rss-insideevs",
+      "name": "InsideEVs",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://github.blog/ai-and-ml/feed/",
+        "feedUrl": "https://insideevs.com/rss/articles/all/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
+      "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方"
+        "媒体",
+        "美国"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-mistral",
-      "name": "Mistral AI",
+      "id": "rss-automotiveworld",
+      "name": "Automotive World",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://mistral.ai/news/rss",
+        "feedUrl": "https://www.automotiveworld.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
+      "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "官方"
+        "媒体",
+        "供应链"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-bair",
-      "name": "Berkeley AI Research",
+      "id": "rss-just-auto",
+      "name": "Just Auto",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://bair.berkeley.edu/blog/feed.xml",
+        "feedUrl": "https://www.just-auto.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
       },
-      "tier": "T1",
+      "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 1440,
       "tags": [
+        "媒体",
+        "供应链"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-chargedevs",
+      "name": "Charged EVs",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://chargedevs.com/feed/",
+        "_aihot": {
+          "initialBackfillLimit": 8
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体",
+        "供应链"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false
+    },
+    {
+      "id": "rss-ieee-transportation",
+      "name": "IEEE Spectrum Transportation",
+      "kind": "rss",
+      "config": {
+        "feedUrl": "https://spectrum.ieee.org/feeds/topic/transportation.rss",
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "electric flight",
+            "evtol",
+            "seaglider",
+            "aircraft",
+            "aviation",
+            "airline",
+            "drone",
+            "flight"
+          ]
+        },
+        "_aihot": {
+          "initialBackfillLimit": 6
+        }
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 1440,
+      "tags": [
+        "媒体",
         "研究"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-the-verge-ai",
-      "name": "The Verge · AI",
-      "kind": "rss",
+      "id": "web-autohome-news",
+      "name": "汽车之家 · 新闻",
+      "kind": "web_list",
       "config": {
-        "feedUrl": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+        "url": "https://www.autohome.com.cn/news/",
+        "parseMode": "html",
+        "itemSelector": "li[data-artidanchor]",
+        "linkSelector": "a",
+        "titleSelector": "h3",
+        "publishedAtSelector": ".article-bar .fn-left",
+        "publishedAtUtcOffset": "+08:00",
+        "allowUrlPrefixes": [
+          "https://www.autohome.com.cn/news/"
+        ],
+        "acceptLanguage": "zh-CN,zh;q=0.9",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -218,19 +409,31 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 1440,
       "tags": [
-        "媒体"
+        "媒体",
+        "中国",
+        "中文"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-techcrunch-ai",
-      "name": "TechCrunch · AI",
-      "kind": "rss",
+      "id": "web-gasgoo",
+      "name": "盖世汽车",
+      "kind": "web_list",
       "config": {
-        "feedUrl": "https://techcrunch.com/category/artificial-intelligence/feed/",
+        "url": "https://auto.gasgoo.com/",
+        "parseMode": "html",
+        "itemSelector": ".homepage a[href*='/news/']",
+        "linkSelector": "a",
+        "titleSelector": "a",
+        "publishedAtRegex": "/(\\d{4})(\\d{2})\\/(\\d{2})I",
+        "publishedAtUtcOffset": "+08:00",
+        "allowUrlPrefixes": [
+          "https://auto.gasgoo.com/news/"
+        ],
+        "acceptLanguage": "zh-CN,zh;q=0.9",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -238,19 +441,32 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 1440,
       "tags": [
-        "媒体"
+        "媒体",
+        "中国",
+        "中文",
+        "供应链"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-ars-technica-ai",
-      "name": "Ars Technica · AI",
-      "kind": "rss",
+      "id": "web-pcauto-news",
+      "name": "太平洋汽车 · 新闻",
+      "kind": "web_list",
       "config": {
-        "feedUrl": "https://arstechnica.com/ai/feed/",
+        "url": "https://www.pcauto.com.cn/news/",
+        "parseMode": "html",
+        "itemSelector": "ul.txts li, ul.txts strong",
+        "linkSelector": "a",
+        "titleSelector": "a",
+        "publishedAtSelector": "i.date",
+        "publishedAtUtcOffset": "+08:00",
+        "allowUrlPrefixes": [
+          "https://www.pcauto.com.cn/news/"
+        ],
+        "acceptLanguage": "zh-CN,zh;q=0.9",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -258,19 +474,31 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 1440,
       "tags": [
-        "媒体"
+        "媒体",
+        "中国",
+        "中文"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-mit-tech-review-ai",
-      "name": "MIT Technology Review · AI",
-      "kind": "rss",
+      "id": "web-ithome-auto",
+      "name": "IT之家 · 智车之家",
+      "kind": "web_list",
       "config": {
-        "feedUrl": "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+        "url": "https://auto.ithome.com/",
+        "parseMode": "html",
+        "itemSelector": "#list ul.bl li",
+        "linkSelector": "a.title",
+        "titleSelector": "a.title",
+        "publishedAtRegex": "data-ot=\"([^\"]+)\"",
+        "publishedAtUtcOffset": "+08:00",
+        "allowUrlPrefixes": [
+          "https://www.ithome.com/1/019/"
+        ],
+        "acceptLanguage": "zh-CN,zh;q=0.9",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -278,19 +506,32 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "媒体"
+        "媒体",
+        "中国",
+        "中文",
+        "科技"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-the-decoder",
-      "name": "The Decoder",
-      "kind": "rss",
+      "id": "web-d1ev-news",
+      "name": "第一电动 · 新闻",
+      "kind": "web_list",
       "config": {
-        "feedUrl": "https://the-decoder.com/feed/",
+        "url": "https://www.d1ev.com/news",
+        "parseMode": "html",
+        "itemSelector": ".article--wraped",
+        "linkSelector": ".article_p a",
+        "titleSelector": ".article_p a",
+        "publishedAtSelector": "time.timeago",
+        "publishedAtUtcOffset": "+08:00",
+        "allowUrlPrefixes": [
+          "https://www.d1ev.com/news/"
+        ],
+        "acceptLanguage": "zh-CN,zh;q=0.9",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -298,19 +539,22 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 1440,
       "tags": [
-        "媒体"
+        "媒体",
+        "中国",
+        "中文",
+        "新能源"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-simon-willison",
-      "name": "Simon Willison",
+      "id": "rss-batteries-news",
+      "name": "Batteries News",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://simonwillison.net/atom/everything/",
+        "feedUrl": "https://batteriesnews.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -318,19 +562,20 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 1440,
       "tags": [
-        "个人"
+        "技术",
+        "电池"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-import-ai",
-      "name": "Import AI",
+      "id": "rss-power-electronics-news",
+      "name": "Power Electronics News",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://importai.substack.com/feed",
+        "feedUrl": "https://www.powerelectronicsnews.com/feed/",
         "_aihot": {
           "initialBackfillLimit": 8
         }
@@ -338,30 +583,31 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 1440,
       "tags": [
-        "个人",
-        "周刊"
+        "技术",
+        "电力电子"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false
     },
     {
-      "id": "rss-latent-space",
-      "name": "Latent Space",
+      "id": "rss-techxplore",
+      "name": "Tech Xplore",
       "kind": "rss",
       "config": {
-        "feedUrl": "https://www.latent.space/feed",
+        "feedUrl": "https://techxplore.com/rss-feed/",
         "_aihot": {
-          "initialBackfillLimit": 8
+          "initialBackfillLimit": 6
         }
       },
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 1440,
       "tags": [
-        "个人"
+        "技术",
+        "研究"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false

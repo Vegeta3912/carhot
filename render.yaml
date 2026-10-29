@@ -1,0 +1,45 @@
+# Render Blueprint：https://render.com/docs/blueprint-spec
+# 免费层的两个硬限制决定了这里的写法：
+#   1. 免费 Postgres 只有 1GB，且创建 30 天后过期（到期前把 DATABASE_URL 换成 Neon 即可继续用）；
+#   2. 免费 Web Service 512MB / 0.1 CPU，15 分钟无访问休眠，冷启动约 1 分钟。
+# 采集与模型分析不在这里跑（免费层也没有 worker），站点在这里只读渲染。
+databases:
+  - name: carhot-db
+    databaseName: carhot
+    user: carhot
+    plan: free
+    region: singapore
+    postgresMajorVersion: "17"
+
+services:
+  - type: web
+    name: carhot
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: carhot-db
+          property: connectionString
+      - key: NODE_ENV
+        value: production
+      - key: SITE_URL
+        value: https://vegeta.yoga
+      # Render 在前面挡一层代理，可信的 X-Forwarded-For 才不会缺
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
+      # 首次部署时在面板里填；不填就用框架默认口令
+      - key: ADMIN_PASSWORD
+        sync: false
+      # 站点侧只读：不采集、不调模型，避免这台 0.1 CPU 的机器被定时任务占满
+      - key: COLLECT_ENABLED
+        value: "false"
+      - key: MODEL_CALLS_ENABLED
+        value: "false"
+      - key: RUN_MIGRATIONS
+        value: "true"

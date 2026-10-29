@@ -16,14 +16,14 @@ const provider = await stub((_hit, request) => {
   const output = step === "prefilter" ? { label, reason: "fixture" }
     : step === "score" ? { attentionScore: SELECTING_SCORE }
     : step === "structure" ? { scope: "unknown", category: "model", tags: [], subjects: [], fact: null }
-    : { itemType: "model_release", authorRole: "principal", titleZh: "模型发布", summaryZh: "来源确认模型发布。", bodyZh: "来源确认模型发布。", tags: [], editorialJudgment: "fixture" };
+    : { itemType: "new_car_launch", authorRole: "principal", titleZh: "新车上市", summaryZh: "来源确认新车上市。", bodyZh: "来源确认新车上市。", tags: [], editorialJudgment: "fixture" };
   return { choices: [{ message: { content: JSON.stringify(output) } }] };
 });
 pointModels(provider.url);
 after(async () => { await provider.close(); await closeDb(); });
 
 const article = (changes: Partial<AnalyzeInputArticle> = {}): AnalyzeInputArticle => ({
-  id: `missing-${tag()}`, revision: 1, title: "模型发布", url: "https://example.org/news", author: null,
+  id: `missing-${tag()}`, revision: 1, title: "新车上市", url: "https://example.org/news", author: null,
   publishedAt: new Date("2026-10-02T00:00:00Z"), bodyStatus: "unconfirmed", bodyText: null,
   excerpt: null, media: [], xPost: null,
   source: { name: "Fixture", kind: "rss", tier: "T1", firstParty: true }, ...changes,
@@ -45,8 +45,8 @@ test("title-only articles wait for evidence without a model call (no prefilter l
 
 test("real body, feed excerpt and quoted text still receive both scores and writing", async (t) => {
   label = "PASS";
-  for (const changes of [{ bodyText: "来源确认模型发布。" }, { excerpt: "来源确认模型发布。" },
-    { xPost: { text: "支持", quoted: { text: "来源确认模型发布。" } } }]) await t.test(JSON.stringify(changes), async () => {
+  for (const changes of [{ bodyText: "来源确认新车上市。" }, { excerpt: "来源确认新车上市。" },
+    { xPost: { text: "支持", quoted: { text: "来源确认新车上市。" } } }]) await t.test(JSON.stringify(changes), async () => {
     steps.length = 0;
     const out = normalizeAnalysis(await runFresh(article(changes)));
     assert.equal(steps.filter((step) => step === "score").length, 2);

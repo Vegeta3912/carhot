@@ -3,6 +3,12 @@
 // 确认新闻身份与新增价值后，由发布规则决定展示（见 docs/selection.md），卡片上显示两次的平均分。
 // 门槛按信源分级区分：官方一手信源的门槛低一些，媒体和个人的高一些。改了门槛或评分提示词，
 // 用 scripts/eval-selection.ts 在你自己标注的样本上重跑一遍，再决定上线（见 docs/selection.md）。
+//
+// 注意：下面的数字是**汽车站自己的初值**（2026-10-29 按首批 130 篇实测下调过一次：全部 17 个信源
+// 都是媒体（T2），沿用 AI 站 76 分的 T2 门槛会一篇都选不出来，实测最高分只有 70）。
+// 这组数字只保证"能跑出精选"，还不算"选得准"：攒够样本后重新校准——
+// 从信源里挑 100–200 条，标“该选 / 不该选”存成 .data/gold.jsonl（格式见 industry/gold.example.jsonl），
+// 跑 node --env-file=.env scripts/eval-selection.ts --gold .data/gold.jsonl，按结果改提示词或门槛。
 
 export const SELECTION = {
   /**
@@ -10,10 +16,21 @@ export const SELECTION = {
    *   T1 官方一手（官网、官方博客、机构）· T1_5 官方账号、准官方创作者 · T2 媒体与个人
    * 分级 EXCLUDE_MP 以及这里没有列出的分级，不参与精选评分（只进“全部动态”）。
    */
-  thresholds: { T1: 60, T1_5: 65, T2: 76 } as Record<string, number>,
+  thresholds: { T1: 55, T1_5: 60, T2: 66 } as Record<string, number>,
   /**
    * 没入选、但平均分高于这个数的资料，也用精选的写法（内容理解：标题、摘要、推荐理由）来写，
    * 其余用更便宜的“标题摘要翻译”。
    */
   understandFloor: 50,
+  /**
+   * 每天精选的条数上限：先按分数门槛过一遍，再在最近 24 小时里按分数从高到低只留这么多
+   * （2026-10-29 从“只看绝对门槛”改为每日 Top N，门槛继续作为及格线）。
+   * 由 editorial/quota.ts 在出刊前裁剪，日报、首页、全部动态读到的是同一个答案。
+   */
+  dailyQuota: 15,
+  /**
+   * 每日排队的保底分：低于这个分的稿件不参与 Top N，宁缺毋滥（一天再淡也不会把 40 分的稿子顶上来）。
+   * 与 understandFloor 同值，是因为 50 分以下连“精选写法”都不启用，本来就不该出现在精选里。
+   */
+  quotaFloor: 50,
 } as const;

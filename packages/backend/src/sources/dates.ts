@@ -25,16 +25,61 @@ function atOffset(y: string | number, mo: string | number, d: string | number, h
   return Number.isFinite(t) ? new Date(t) : null;
 }
 
+/** Chinese listings print a time as an age, a day word or a day without its year: "3天前", "今日 11:01", "10月28日", "10-28". */
+const CN_AGO = /^\s*(?:发布|更新|发表于)?\s*(\d+)\s*(秒钟|分钟|小时|分|时|天|日|周|星期)\s*前\s*$/;
+const CN_DAY_WORD = /^\s*(今天|今日|昨天|昨日|前天)\s*(?:(\d{1,2}):(\d{2})(?::(\d{2}))?)?\s*$/;
+const CN_MONTH_DAY = /^\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?\s*$/;
+
+/** The wall clock a source's pages print, as fields, for text that names a day relative to now. */
+function wallClock(now: Date, utcOffset: string): Date {
+  const offsetMs = Date.UTC(2000, 0, 1) - atOffset(2000, 1, 1, 0, 0, 0, utcOffset)!.getTime();
+  return new Date(now.getTime() + offsetMs);
+}
+
+/**
+ * The Chinese forms above, against `now`: an age is that far before now, a day word is that day at the
+ * printed time, and a day without its year is this year unless that day is still ahead (last year then).
+ */
+function chineseDate(value: string, utcOffset: string, now: Date): Date | null {
+  if (/^\s*刚刚\s*$/.test(value)) return new Date(now.getTime());
+  const ago = CN_AGO.exec(value);
+  if (ago) {
+    const unit = ago[2]!;
+    const size = unit.startsWith("秒") ? 1000 : unit.startsWith("分") ? 60_000 : unit.startsWith("小") || unit === "时" ? 3_600_000
+      : unit.startsWith("周") || unit.startsWith("星期") ? 604_800_000 : 86_400_000;
+    return new Date(now.getTime() - size * Number(ago[1]));
+  }
+  const wall = wallClock(now, utcOffset);
+  const word = CN_DAY_WORD.exec(value);
+  if (word) {
+    const days = word[1] === "前天" ? -2 : word[1] === "昨天" || word[1] === "昨日" ? -1 : 0;
+    return atOffset(wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate() + days, word[2] ?? 0, word[3] ?? 0, word[4] ?? 0, utcOffset);
+  }
+  const md = CN_MONTH_DAY.exec(value);
+  if (md) {
+    const day = atOffset(wall.getUTCFullYear(), md[1]!, md[2]!, 0, 0, 0, utcOffset);
+    if (!day) return null;
+    return day.getTime() > now.getTime() + 86_400_000 ? atOffset(wall.getUTCFullYear() - 1, md[1]!, md[2]!, 0, 0, 0, utcOffset) : day;
+  }
+  return null;
+}
+
 /**
  * A published date as a source prints it. Date.parse is kept only where it reads the same
  * on every host: a time with its zone. A calendar day always belongs to the source, including ISO date-only text. Anything else it would read
  * in the server's local zone (UTC in Docker), so "2026-09-26 10:00" is read in the source's offset instead.
+ * The Chinese relative forms need `now` (the moment the page was read).
  */
-export function parseLooseDate(value: string | null | undefined, utcOffset = "+08:00"): Date | null {
+export function parseLooseDate(value: string | null | undefined, utcOffset = "+08:00", now = new Date()): Date | null {
   if (!value) return null;
   // "Sep 26, 2026 at 10:30": "at" joins a date and its time like a space.
   const v = value.trim().replace(/(\d),?\s+at\s+(?=\d{1,2}:\d{2})/gi, "$1 ");
   if (!v) return null;
+  const chinese = chineseDate(v, utcOffset, now);
+  if (chinese) return chinese;
+  // A URL slug's own day (news/20261029I7047.html): YYYYMMDD without separators.
+  const dayOnly = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
+  if (dayOnly) return atOffset(dayOnly[1]!, dayOnly[2]!, dayOnly[3]!, 0, 0, 0, utcOffset);
   const compact = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(v);
   if (compact) return atOffset(compact[1]!, compact[2]!, compact[3]!, compact[4]!, compact[5]!, compact[6]!, utcOffset);
   const yearFirst = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?(?:(?:T|\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);
@@ -79,8 +124,8 @@ export interface PublicationDate {
   publicationTime: string | null;
 }
 
-export function readPublicationDate(value: string | null | undefined, utcOffset = "+08:00"): PublicationDate {
-  const publishedAt = parseLooseDate(value, utcOffset);
+export function readPublicationDate(value: string | null | undefined, utcOffset = "+08:00", now = new Date()): PublicationDate {
+  const publishedAt = parseLooseDate(value, utcOffset, now);
   if (!publishedAt) return { publishedAt: null, publicationTime: null };
   const timed = /\d{1,2}:\d{2}/.test(value!) || /^\d{14}$/.test(value!.trim());
   if (timed) return { publishedAt, publicationTime: publishedAt.toISOString() };

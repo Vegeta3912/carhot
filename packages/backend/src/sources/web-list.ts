@@ -171,7 +171,8 @@ export function fromHtml(html: string, base: string, source: SourceRow): Candida
     }
     if (!date.publishedAt && c.publishedAtRegex) {
       const m = new RegExp(c.publishedAtRegex).exec($.html(el));
-      date = readPublicationDate(m?.[1], c.publishedAtUtcOffset);
+      // Groups join in order, so a day printed as its parts (news/202610/28I70… reads as 20261028).
+      date = readPublicationDate(m ? m.slice(1).filter(Boolean).join("") : undefined, c.publishedAtUtcOffset);
     }
     seen.add(url);
     out.push({ url, title, ...date });
