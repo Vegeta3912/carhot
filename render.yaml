@@ -43,3 +43,6 @@ services:
         value: "false"
       - key: RUN_MIGRATIONS
         value: "true"
+      # 首次启动时把 deploy/render/seed.sql.gz 灌进空库；库里已有表就跳过
+      - key: IMPORT_SEED
+        value: "true"

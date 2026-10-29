@@ -2,8 +2,9 @@
 # 采集/分析用的 worker 不在这里跑——那部分留在本地，Render 上只是只读展示。
 FROM node:24-trixie-slim AS base
 WORKDIR /app
+# psql 用于首次启动时导入种子库（跨境直连 5432 不通，只能由容器自己灌）
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates postgresql-client \
  && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build

@@ -12,6 +12,22 @@ export AIHOT_DATA_DIR="${AIHOT_DATA_DIR:-/tmp/data}"
 
 mkdir -p "$AIHOT_DATA_DIR"
 
+# 空库时导入种子快照：库里已经有表就跳过，重复启动是安全的。
+# `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
+if [ "${IMPORT_SEED:-true}" = "true" ] && [ -f deploy/render/seed.sql.gz ]; then
+  tables=$(psql "$DATABASE_URL" -Atc "select count(*) from information_schema.tables where table_schema = 'public'" 2>/dev/null || echo unknown)
+  if [ "$tables" = "0" ]; then
+    echo "[entrypoint] empty database, importing seed"
+    gunzip -c deploy/render/seed.sql.gz \
+      | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' \
+      | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 \
+      && echo "[entrypoint] seed imported" \
+      || echo "[entrypoint] seed import failed; migrations will try to build the schema instead"
+  else
+    echo "[entrypoint] database has ${tables} tables, skipping seed"
+  fi
+fi
+
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   echo "[entrypoint] applying migrations"
   node scripts/migrate.ts || echo "[entrypoint] migrations failed; starting anyway so the logs stay readable"
