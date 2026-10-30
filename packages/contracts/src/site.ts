@@ -152,6 +152,16 @@ export interface SiteItemDetail extends ItemSummary {
   group: GroupInfo | null;
   hasTranslation: boolean;
   bodyLanguage: "zh" | "original";
+  /** A video's own account of itself: what it tested, what it found good and bad. Absent for articles. */
+  videoDigest?: VideoDigest | null;
+}
+
+/** What a video review is worth knowing before watching it; the writer fills it from the material. */
+export interface VideoDigest {
+  overview: string;
+  pros: string[];
+  cons: string[];
+  verdict: string;
 }
 
 /** A fact's public reports under the list's filters: what "另外 N 家也报道了" opens. */

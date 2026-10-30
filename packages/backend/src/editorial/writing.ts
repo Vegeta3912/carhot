@@ -11,6 +11,8 @@ import { promptText } from "./prompts.ts";
 
 export const PREFILTER_SYSTEM = promptText("prefilter");
 export const UNDERSTAND_SYSTEM = promptText("understand");
+/** A video's material is a description, a transcript and reactions; it also gets a digest of its own. */
+export const UNDERSTAND_VIDEO_SYSTEM = promptText("understand-video");
 
 /** A body longer than this is cut (whole bodies are sent; a few run past the context). */
 export const MAX_BODY_CHARS = 60_000;
@@ -119,8 +121,10 @@ export function missingEvidence(a: AnalyzeInputArticle): boolean {
   return !a.bodyText?.trim() && !a.excerpt?.trim() && !String(a.xPost?.text ?? "").trim() && !String(a.xPost?.quoted?.text ?? "").trim();
 }
 
-export const understandUser = (a: AnalyzeInputArticle) =>
-  ["请按系统规则理解以下单篇材料，一次返回全部六个字段。", renderContext(a, { annotateQuoted: true })].join("\n\n");
+export const understandUser = (a: AnalyzeInputArticle, video = false) =>
+  // The field count is the system prompt's to state: a video's understand asks for seven fields,
+  // the article's for six, and a user message that fixes the wrong number drops the extra one.
+  [`请按系统规则理解以下单篇材料，一次返回系统要求的全部${video ? "七" : "六"}个字段。`, renderContext(a, { annotateQuoted: true })].join("\n\n");
 
 // Identity context and guard
 

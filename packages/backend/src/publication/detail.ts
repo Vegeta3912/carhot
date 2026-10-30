@@ -19,6 +19,8 @@ interface DetailRow extends ItemRow {
   tr_html: string | null;
   tr_complete: boolean | null;
   topics: string[];
+  /** The newest judgement's video digest, when the item is a video the writer digested. */
+  video_digest: SiteItemDetail["videoDigest"] | null;
 }
 
 export type DetailResult =
@@ -42,7 +44,8 @@ function withOutline(html: string): { html: string; outline: OutlineEntry[] } {
 async function loadRow(id: string): Promise<DetailRow | null> {
   const [row] = await sql<DetailRow[]>`
     SELECT ${ITEM_COLUMNS}, a.body_html, a.body_text, a.body_status, tr.body_html AS tr_html, tr.complete AS tr_complete,
-      ${topicMembership()} AS topics
+      ${topicMembership()} AS topics,
+      (SELECT an.output->'videoDigest' FROM analyses an WHERE an.article_id = a.id ORDER BY an.id DESC LIMIT 1) AS video_digest
     ${ITEM_FROM}
     WHERE p.article_id = ${id}`;
   return row ?? null;
@@ -102,6 +105,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       group: null,
       hasTranslation: false,
       bodyLanguage: "original",
+      videoDigest: null,
     };
     return { kind: "found", item, row };
   }
@@ -163,6 +167,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
     group,
     hasTranslation: reading.hasTranslation,
     bodyLanguage: reading.bodyLanguage,
+    videoDigest: row.video_digest ?? null,
   };
   return { kind: "found", item, row };
 }

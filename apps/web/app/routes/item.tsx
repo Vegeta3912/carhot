@@ -274,6 +274,39 @@ function ItemGone() {
   );
 }
 
+/** A video's quick read beside the summary: what it did, what it found good and bad. */
+function VideoDigestCard({ digest }: { digest: NonNullable<SiteItemDetail["videoDigest"]> }) {
+  return (
+    <section className="mt-6 rounded-control bg-bg-sunk px-4 py-4">
+      <div className="mb-2 text-[12px] font-semibold text-accent">视频速览</div>
+      <p className="text-[15px] leading-[1.75] text-ink">{digest.overview}</p>
+      {(digest.pros.length > 0 || digest.cons.length > 0) && (
+        <div className="mt-3 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+          {digest.pros.length > 0 && (
+            <ul className="space-y-1.5">
+              {digest.pros.map((p, i) => (
+                <li key={i} className="flex gap-2 text-[13.5px] leading-[1.65] text-ink-2">
+                  <span aria-hidden className="font-semibold text-accent">＋</span>{p}
+                </li>
+              ))}
+            </ul>
+          )}
+          {digest.cons.length > 0 && (
+            <ul className="space-y-1.5">
+              {digest.cons.map((c, i) => (
+                <li key={i} className="flex gap-2 text-[13.5px] leading-[1.65] text-ink-2">
+                  <span aria-hidden className="font-semibold text-ink-4">－</span>{c}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {digest.verdict && <p className="mt-3 border-t border-line pt-2.5 text-[13px] leading-[1.7] text-ink-3">{digest.verdict}</p>}
+    </section>
+  );
+}
+
 function ItemView({ item }: { item: SiteItemDetail }) {
   const navigate = useNavigate();
   const hasTranslation = item.hasTranslation;
@@ -501,6 +534,8 @@ function ItemView({ item }: { item: SiteItemDetail }) {
               <p className="text-[18px] leading-[1.7] text-ink xl:text-[20px] xl:leading-[1.7]">{item.summary}</p>
             </section>
           )}
+
+          {item.videoDigest && <div className="mt-5"><VideoDigestCard digest={item.videoDigest} /></div>}
 
           {item.reason && !summaryOnly && (
             <section className="mt-6 border-t border-line pt-4 lg:hidden">

@@ -26,7 +26,7 @@ import { pageFetchable } from "../content/extract.ts";
 import { shutdownSignal } from "../jobs/queue.ts";
 import {
   buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
-  needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
+  needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, UNDERSTAND_VIDEO_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
@@ -40,6 +40,7 @@ export const PROMPT_VERSIONS = {
   prefilter: promptVersion("prefilter"),
   score: promptVersion("selection-score"),
   understand: promptVersion("understand"),
+  understandVideo: promptVersion("understand-video"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
   structure: promptVersion("structure"),
   wording: promptVersion("mend-wording"),
@@ -136,6 +137,14 @@ export const StructureSchema = z.object({
   fact: FactSchema,
 });
 
+/** A video's own account of itself, as the item page shows it beside the summary. */
+const VideoDigestSchema = z.object({
+  overview: z.string().trim().max(1200),
+  pros: z.array(z.string().trim().max(160)).max(6).catch([]),
+  cons: z.array(z.string().trim().max(160)).max(6).catch([]),
+  verdict: z.string().trim().max(300).catch(""),
+});
+
 const UnderstandSchema = z.object({
   itemType: z.enum(ITEM_TYPES),
   authorRole: z.enum(["principal", "observer", "relayer"]).catch("relayer"),
@@ -144,6 +153,14 @@ const UnderstandSchema = z.object({
   editorialJudgment: z.string().max(400).catch(""),
   titleZh: z.string().trim().min(1).max(200),
   summaryZh: z.string().trim().min(1).max(4000),
+  // A video's own digest: what it set out to do, what it found worth praising and worth faulting.
+  // Missing on every other material, and dropped rather than guessed when a model returns prose.
+  videoDigest: VideoDigestSchema.nullable().optional().catch(null),
+});
+
+/** A video's understand must answer the digest: present, even when only null is honest. */
+const UnderstandVideoSchema = UnderstandSchema.extend({
+  videoDigest: VideoDigestSchema.nullable().catch(null),
 });
 
 const SummarizeSchema = z.object({ titleZh: z.string(), summaryZh: z.string(), bodyZh: z.string() });
@@ -206,6 +223,8 @@ export interface AnalysisRun {
     itemType?: string;
     authorRole?: string;
     identityGuard?: IdentityGuard;
+    /** A video's own digest; absent for every other kind of material. */
+    videoDigest?: z.infer<typeof VideoDigestSchema>;
     receiptIds: number[];
     reused: boolean;
   } | null;
@@ -333,12 +352,16 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
 /** Content understanding grounded in the original; null on a content-filter refusal. */
 export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun["writing"]> {
   const model = await modelFor("understand");
-  const text = understandUser(a);
+  // A video is read for a different thing: what it set out to test, and what it found good and bad.
+  const video = a.source.kind === "bilibili";
+  const system = video ? UNDERSTAND_VIDEO_SYSTEM : UNDERSTAND_SYSTEM;
+  const version = video ? PROMPT_VERSIONS.understandVideo : PROMPT_VERSIONS.understand;
+  const text = understandUser(a, video);
   const call = (image: ContentPart | null) => {
     checkAnalysisRunning();
     return chatJson({
-      model, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
-      user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
+      model, purpose: "understand_article", subject: subjectOf(a), promptVersion: version, system,
+      user: image ? [{ type: "text", text }, image] : text, schema: video ? UnderstandVideoSchema : UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
       timeoutMs: 180_000, attemptTag: tagged(opts.attemptTag, "understand"),
     });
   };
@@ -360,9 +383,12 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
   }
   const d = res.data;
   const copy = finalizeCopy(translateInputOf(a), { titleZh: d.titleZh, summaryZh: d.summaryZh });
+  // A digest whose overview is blank names nothing worth reading: it is dropped, not shown empty.
+  const digest = d.videoDigest && d.videoDigest.overview ? d.videoDigest : null;
   return {
     kind: "understand", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: d.editorialJudgment.trim() || null,
     itemType: d.itemType, authorRole: d.authorRole, identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused,
+    ...(digest ? { videoDigest: digest } : {}),
   };
 }
 
@@ -566,6 +592,7 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     prefilter: run.prefilter && { label: run.prefilter.label, reason: run.prefilter.reason },
     scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, ...(out.scoreRefused ? { scoreRefused: true } : {}),
     ...(w ? { writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null } : {}),
+    ...(w?.videoDigest ? { videoDigest: w.videoDigest } : {}),
     ...(w?.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
     scope: out.scope, fact: out.fact,
   };
