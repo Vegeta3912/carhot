@@ -13,11 +13,18 @@ export AIHOT_DATA_DIR="${AIHOT_DATA_DIR:-/tmp/data}"
 mkdir -p "$AIHOT_DATA_DIR"
 
 # 空库时导入种子快照：库里已经有表就跳过，重复启动是安全的。
+# FORCE_SEED=true 时先清空 public schema 再导入，把远端刷成本地新快照；
+# 清库是破坏性操作，刷完就把这个变量从 Render 环境里移除，否则每次重启都会重导。
 # `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
 if [ "${IMPORT_SEED:-true}" = "true" ] && [ -f deploy/render/seed.sql.gz ]; then
   tables=$(psql "$DATABASE_URL" -Atc "select count(*) from information_schema.tables where table_schema = 'public'" 2>/dev/null || echo unknown)
-  if [ "$tables" = "0" ]; then
-    echo "[entrypoint] empty database, importing seed"
+  if [ "$tables" = "0" ] || [ "${FORCE_SEED:-false}" = "true" ]; then
+    if [ "$tables" != "0" ]; then
+      echo "[entrypoint] FORCE_SEED is set; dropping ${tables} existing tables and re-importing the seed"
+      psql "$DATABASE_URL" -q -c "drop schema public cascade; create schema public;"
+    else
+      echo "[entrypoint] empty database, importing seed"
+    fi
     gunzip -c deploy/render/seed.sql.gz \
       | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' \
       | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 \
