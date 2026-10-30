@@ -353,7 +353,7 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
 export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun["writing"]> {
   const model = await modelFor("understand");
   // A video is read for a different thing: what it set out to test, and what it found good and bad.
-  const video = a.source.kind === "bilibili";
+  const video = a.source.kind === "bilibili" || a.source.kind === "autohome";
   const system = video ? UNDERSTAND_VIDEO_SYSTEM : UNDERSTAND_SYSTEM;
   const version = video ? PROMPT_VERSIONS.understandVideo : PROMPT_VERSIONS.understand;
   const text = understandUser(a, video);
@@ -512,7 +512,10 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
   try {
     const scores = await runSelectionScores(a, opts);
     const sum = scoreSum(scores);
-    const near = scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
+    // A video's material (description, subtitles, comments) rarely clears the selection floor, but
+    // its digest — what it tested, what it praised and faulted — is exactly why the source exists.
+    const video = a.source.kind === "bilibili" || a.source.kind === "autohome";
+    const near = video || scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
     const s = await structure;
     if ("error" in s) throw s.error;
     const writing: NonNullable<AnalysisRun["writing"]> = original

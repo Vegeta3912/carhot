@@ -11,6 +11,7 @@ import { jinaRead } from "../providers/jina.ts";
 import { BudgetExceededError } from "../providers/receipts.ts";
 import { getArticle } from "../providers/socialdata.ts";
 import { articleUtcOffset, readPublicationDate, type PublicationDate } from "../sources/dates.ts";
+import { autohomeBody } from "../sources/autohome.ts";
 import { bilibiliBody } from "../sources/bilibili.ts";
 import type { SourceRow } from "../sources/types.ts";
 import { onlyXArticleLink, xArticleText } from "../sources/x.ts";
@@ -22,7 +23,7 @@ export interface ExtractedBody {
   html: string;
   text: string;
   images: Array<{ kind: "image"; url: string; width: number | null; height: number | null }>;
-  via: "readability" | "jina" | "bilibili";
+  via: "readability" | "jina" | "bilibili" | "autohome";
   /** The page's publication metadata; neither modification time nor dates mentioned in its prose. */
   publishedAt?: Date | null;
   publicationTime?: string | null;
@@ -467,6 +468,8 @@ export async function extractArticleBody(articleId: string): Promise<"ok" | "unc
   // description, subtitles and comments instead.
   const got = a.kind === "bilibili"
     ? await bilibiliExtract({ url: a.url, excerpt: a.excerpt, raw: a.raw })
+    : a.kind === "autohome"
+    ? await autohomeExtract({ url: a.url })
     : await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config));
   if (!got) {
     return markUnconfirmed(articleId, a.revision);
@@ -502,6 +505,16 @@ async function bilibiliExtract(video: { url: string; excerpt: string | null; raw
   const built = await bilibiliBody({ url: video.url, excerpt: video.excerpt, raw: video.raw ?? {} });
   if (!built.text.trim()) return null;
   return { html: textToHtml(built.text), text: built.text, images: [], via: "bilibili" };
+}
+
+/**
+ * An Autohome video's text is its channel's description; the same read supplies the publication
+ * time the listing never carried, so the candidate's date is filled from the page itself.
+ */
+async function autohomeExtract(video: { url: string }): Promise<ExtractedBody | null> {
+  const built = await autohomeBody({ url: video.url });
+  if (!built.text.trim()) return null;
+  return { html: textToHtml(built.text), text: built.text, images: [], via: "autohome", publishedAt: built.publishedAt };
 }
 
 async function markUnconfirmed(articleId: string, revision: number): Promise<"unconfirmed" | "skipped"> {

@@ -23,6 +23,7 @@ const KEYS: Record<SourceRow["kind"], string[]> = {
   mp_account: [...PUBLISHER, "wxid", "ghid", "nickname"],
   external: [...PUBLISHER],
   bilibili: [...COLLECTED, "mode", "rid", "keywords", "mids", "pages", "minDurationSeconds", "minPlay"],
+  autohome: [...COLLECTED],
 };
 
 // Objects with fixed keys (headers and bodyJson are request data, free-form).
