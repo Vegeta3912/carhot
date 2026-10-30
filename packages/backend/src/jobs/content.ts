@@ -47,7 +47,10 @@ async function route(articleId: string, db: Db): Promise<Route | null> {
   const signal = row.participation_mode !== "editorial";
   const pending = row.body_status === "pending";
   const wantsBody = row.config.fetchPublicContent === true || !!row.config.detail || row.kind === "web_list";
-  const needsPage = !signal && pageFetchable(row.url, row.kind) && (wantsBody || row.bare);
+  // A video's body is not a page fetch: the bilibili reader assembles description, subtitles and
+  // comments from the platform API, so its sources always want the body step.
+  const needsPage = !signal
+    && (row.kind === "bilibili" || (pageFetchable(row.url, row.kind) && (wantsBody || row.bare)));
   const needsXArticle = row.kind === "x_search" && (!signal || (row.participation_mode === "hot_signal" && !historical));
   return { step: pending && (needsPage || needsXArticle) ? "extract" : "analyze", signal, historical };
 }

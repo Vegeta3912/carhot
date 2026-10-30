@@ -22,6 +22,7 @@ const KEYS: Record<SourceRow["kind"], string[]> = {
   x_search: [...PUBLISHER, "_aihot", "ingestNoiseFilter", "itemUrlPrefixRewrite", "query", "searchType"],
   mp_account: [...PUBLISHER, "wxid", "ghid", "nickname"],
   external: [...PUBLISHER],
+  bilibili: [...COLLECTED, "mode", "rid", "keywords", "mids", "pages", "minDurationSeconds", "minPlay"],
 };
 
 // Objects with fixed keys (headers and bodyJson are request data, free-form).

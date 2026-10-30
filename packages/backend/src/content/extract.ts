@@ -11,9 +11,10 @@ import { jinaRead } from "../providers/jina.ts";
 import { BudgetExceededError } from "../providers/receipts.ts";
 import { getArticle } from "../providers/socialdata.ts";
 import { articleUtcOffset, readPublicationDate, type PublicationDate } from "../sources/dates.ts";
+import { bilibiliBody } from "../sources/bilibili.ts";
 import type { SourceRow } from "../sources/types.ts";
 import { onlyXArticleLink, xArticleText } from "../sources/x.ts";
-import { sanitizeBody, trimTrailingChrome } from "./sanitize.ts";
+import { sanitizeBody, textToHtml, trimTrailingChrome } from "./sanitize.ts";
 import { contentHash, fillPublicationTime, reviseMaterial, updatePresentation, type MediaItem } from "./materials.ts";
 import { markdownBody } from "./markdown.ts";
 
@@ -21,7 +22,7 @@ export interface ExtractedBody {
   html: string;
   text: string;
   images: Array<{ kind: "image"; url: string; width: number | null; height: number | null }>;
-  via: "readability" | "jina";
+  via: "readability" | "jina" | "bilibili";
   /** The page's publication metadata; neither modification time nor dates mentioned in its prose. */
   publishedAt?: Date | null;
   publicationTime?: string | null;
@@ -457,12 +458,16 @@ export function pageFetchable(url: string, sourceKind: string): boolean {
 
 /** Fetches and stores the body of one article. Unconfirmed bodies are recorded as such. */
 export async function extractArticleBody(articleId: string): Promise<"ok" | "unconfirmed" | "skipped"> {
-  const [a] = await sql<{ id: string; url: string; body_status: string; revision: number; x_post: { tweetId?: string } | null; config: SourceRow["config"] }[]>`
-    SELECT a.id, a.url, a.body_status, a.revision, a.x_post, s.config
+  const [a] = await sql<{ id: string; url: string; body_status: string; revision: number; excerpt: string | null; raw: Record<string, unknown> | null; kind: string; x_post: { tweetId?: string } | null; config: SourceRow["config"] }[]>`
+    SELECT a.id, a.url, a.body_status, a.revision, a.excerpt, a.raw, s.kind, a.x_post, s.config
     FROM articles a JOIN sources s ON s.id = a.source_id WHERE a.id = ${articleId}`;
   if (!a || a.body_status === "ok") return "skipped";
   if (a.x_post?.tweetId) return extractXArticle(a.id, a.x_post.tweetId, a.revision);
-  const got = await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config));
+  // A video's page carries a player, not an article: what it says is read from the platform's own
+  // description, subtitles and comments instead.
+  const got = a.kind === "bilibili"
+    ? await bilibiliExtract({ url: a.url, excerpt: a.excerpt, raw: a.raw })
+    : await extractFromUrl(a.url, `article:${a.id}`, pageRules(a.config));
   if (!got) {
     return markUnconfirmed(articleId, a.revision);
   }
@@ -486,6 +491,17 @@ export async function extractArticleBody(articleId: string): Promise<"ok" | "unc
     });
     return "ok";
   });
+}
+
+/**
+ * A video's text as far as it is readable without an account: the uploader's description, their
+ * subtitles when the site allows them, and the most-liked reactions. Null (an unconfirmed body) when
+ * all three are empty, so the judging steps are told nothing was fetched rather than given a guess.
+ */
+async function bilibiliExtract(video: { url: string; excerpt: string | null; raw: Record<string, unknown> | null }): Promise<ExtractedBody | null> {
+  const built = await bilibiliBody({ url: video.url, excerpt: video.excerpt, raw: video.raw ?? {} });
+  if (!built.text.trim()) return null;
+  return { html: textToHtml(built.text), text: built.text, images: [], via: "bilibili" };
 }
 
 async function markUnconfirmed(articleId: string, revision: number): Promise<"unconfirmed" | "skipped"> {
