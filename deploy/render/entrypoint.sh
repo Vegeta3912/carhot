@@ -9,6 +9,8 @@ export API_HOST="${API_HOST:-127.0.0.1}"
 export API_PORT="${API_PORT:-3001}"
 export API_BASE_URL="${API_BASE_URL:-http://127.0.0.1:${API_PORT}}"
 export AIHOT_DATA_DIR="${AIHOT_DATA_DIR:-/tmp/data}"
+# Render 的托管 Postgres 强制 SSL；裸 psql 不带 sslmode 会被拒，导致 seed import 静默失败。
+export PGSSLMODE="${PGSSLMODE:-require}"
 
 mkdir -p "$AIHOT_DATA_DIR"
 
