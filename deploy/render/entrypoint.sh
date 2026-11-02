@@ -37,9 +37,10 @@ write_state() {
 # 想停掉同步、只保留当前库，把 IMPORT_SEED 设成 false 即可。
 # Render 的免费 Postgres 会休眠，冷启动时连接会被拒；先等库可连再导入，避免静默失败。
 # `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
-# 同时剔掉所有 `ALTER TABLE ... DROP CONSTRAINT`：`--clean` 会对分区表（如 pgboss.queue_stats_*
-# 按天分区）生成删除继承约束的语句，而继承约束不允许直接 DROP，会令整条导入在 ON_ERROR_STOP
-# 下中止、线上库停在上一次成功导入的旧数据。DROP TABLE 已能连带清掉约束，这些 DROP CONSTRAINT 多余且致命。
+# 导入前先 `DROP SCHEMA IF EXISTS pgboss CASCADE`：pgboss（pg-boss 的分区表）用 --clean 逐表删会踩两个坑——
+# 分割表主键等约束继承自父表不能直接 DROP、且 job_common/q 分区之间互相 FK 依赖。整片 CASCADE 掉最省事，
+# 这样 dump 里所有 pgboss 的 DROP CONSTRAINT/DROP TABLE 都成了空操作。**public 的 FK 约束删除必须保留**：
+# 否则 DROP TABLE（如 stories）会因 facts_story_id_fkey 之类依赖失败（这一坑在只导空库时会被掩盖）。
 if [ "${IMPORT_SEED:-true}" = "true" ]; then
   SEED_FILE=""
   if [ -f /app/seed.sql.gz ]; then
@@ -55,7 +56,7 @@ if [ "${IMPORT_SEED:-true}" = "true" ]; then
       echo "[entrypoint] database not ready yet, waiting ($n/30)"; sleep 4
     done
     echo "[entrypoint] importing bundled seed: $SEED_FILE"
-    if gunzip -c "$SEED_FILE" | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' -e '/DROP CONSTRAINT/d' | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 2>/tmp/seed_import.err; then
+    if { echo "DROP SCHEMA IF EXISTS pgboss CASCADE;"; gunzip -c "$SEED_FILE" | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d'; } | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 2>/tmp/seed_import.err; then
       echo "[entrypoint] seed imported"
       write_state "true" "seed imported from $SEED_FILE"
     else
