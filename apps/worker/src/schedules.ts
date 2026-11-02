@@ -6,6 +6,7 @@ import { serverModules, type Scheduled } from "@aihot/backend/modules";
 import { sweepUnprocessed } from "@aihot/backend/jobs/content";
 import { translatePending } from "@aihot/backend/editorial/translate";
 import { adaptIntervals, scheduleDueSources } from "@aihot/backend/sources/collect";
+import { catchupMissedDays } from "@aihot/backend/sources/catchup";
 import { scheduleMpReconcile } from "@aihot/backend/sources/mp";
 import { followXRenames } from "@aihot/backend/sources/x-renames";
 import { dajialaConfigured } from "@aihot/backend/providers/dajiala";
@@ -55,6 +56,11 @@ const ENGINE_SCHEDULES: Scheduled[] = [
   ...(collecting
     ? [
         { name: "sources.schedule", cron: "* * * * *", run: () => scheduleDueSources() },
+        // Days the machine was off stored nothing and no later schedule fills them: every half hour, look
+        // back over the past few days and re-fetch once for the empty ones (the machine is typically only
+        // online during working hours). Re-seated 25 minutes later, once the sweep has analysed the new
+        // articles, so what came back is visible on the timeline.
+        { name: "sources.catchup", cron: "*/30 * * * *", missed: "once" as const, run: () => catchupMissedDays() },
         { name: "sources.adapt-intervals", cron: "20 4 * * *", run: adaptIntervals },
         // X accounts quiet for a day: a renamed one is followed to its new handle (SocialData, paid per lookup).
         { name: "sources.x-renames", cron: "50 4 * * *", missed: "once" as const, run: () => followXRenames() },

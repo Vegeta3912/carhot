@@ -7,7 +7,7 @@ import { collectSource } from "@aihot/backend/sources/collect";
 
 const sources = await sql<{ id: string; name: string }[]>`
   SELECT id, name FROM sources
-  WHERE enabled AND kind IN ('rss', 'web_list', 'json_list', 'bilibili')
+  WHERE enabled AND kind IN ('rss', 'web_list', 'json_list', 'bilibili', 'autohome')
   ORDER BY id`;
 
 // 模型调用关着时不去抓：抓回来的文章只会排队等分析、然后失败，留下没用的失败任务。
