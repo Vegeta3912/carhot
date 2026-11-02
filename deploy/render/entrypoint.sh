@@ -14,46 +14,58 @@ export PGSSLMODE="${PGSSLMODE:-require}"
 
 mkdir -p "$AIHOT_DATA_DIR"
 
-# 导入种子快照：IMPORT_SEED=true（默认）时，每次部署都把远端库同步成本地最新快照。
-# 种子优先从 GitHub 拉取最新版（绕过镜像构建缓存，避免一直导入旧快照），
-# 拉取失败再回退到镜像内自带的 seed.sql.gz。
+# 可公开读取的导入状态标记：写到 web 的静态目录，部署后用
+# https://<站点>/render-seed-state.json 即可确认种子是否导入成功（无需容器日志）。
+CLIENT_DIR="/app/apps/web/build/client"
+SEED_STATE="$CLIENT_DIR/render-seed-state.json"
+
+write_state() {
+  # $1 = imported(ok/false/skipped)  $2 = message
+  local ok="$1"; local msg="$2"
+  local sha="unknown"
+  if [ -f /app/seed.sql.gz ]; then
+    sha=$(sha256sum /app/seed.sql.gz 2>/dev/null | cut -d' ' -f1) || sha="unknown"
+  fi
+  mkdir -p "$CLIENT_DIR"
+  node -e "const fs=require('fs');fs.writeFileSync(process.argv[1],JSON.stringify({updatedAt:new Date().toISOString(),seedSha:process.argv[2],imported:process.argv[3],message:process.argv[4]},null,2))" "$SEED_STATE" "$sha" "$ok" "$msg" 2>/dev/null || true
+}
+
+# 导入镜像内自带的最新种子快照：种子已在构建时 COPY 进镜像（/app/seed.sql.gz），
+# 随每次 commit 刷新，不依赖运行时联网下载（jsdelivr/raw 在容器内不可靠，会取到旧快照）。
 # 种子用 pg_dump --clean --if-exists 生成，每条建表前自带 DROP TABLE IF EXISTS，
 # 所以非空库导入也是安全的，不用区分空库/非空库，也不依赖面板手动加变量。
 # 想停掉同步、只保留当前库，把 IMPORT_SEED 设成 false 即可。
 # Render 的免费 Postgres 会休眠，冷启动时连接会被拒；先等库可连再导入，避免静默失败。
 # `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
-# 种子优先从 jsdelivr CDN 拉最新版（容器内可达性优于 raw.githubusercontent，且绕过镜像构建缓存），
-# 再回退 raw.githubusercontent，最后回退镜像内自带的 seed.sql.gz。
 if [ "${IMPORT_SEED:-true}" = "true" ]; then
   SEED_FILE=""
-  for SRC in \
-    "https://cdn.jsdelivr.net/gh/Vegeta3912/carhot@main/deploy/render/seed.sql.gz" \
-    "https://raw.githubusercontent.com/Vegeta3912/carhot/main/deploy/render/seed.sql.gz"; do
-    echo "[entrypoint] fetching seed: $SRC"
-    if node -e "const u='$SRC';fetch(u).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('/tmp/seed.sql.gz',Buffer.from(b))).catch(e=>{console.error('download failed:',e.message);process.exit(1)})" 2>/dev/null && [ -s /tmp/seed.sql.gz ]; then
-      SEED_FILE=/tmp/seed.sql.gz
-      break
-    fi
-  done
-  if [ -z "$SEED_FILE" ] && [ -f deploy/render/seed.sql.gz ]; then
+  if [ -f /app/seed.sql.gz ]; then
+    SEED_FILE=/app/seed.sql.gz
+  elif [ -f /app/deploy/render/seed.sql.gz ]; then
+    SEED_FILE=/app/deploy/render/seed.sql.gz
+  elif [ -f deploy/render/seed.sql.gz ]; then
     SEED_FILE=deploy/render/seed.sql.gz
-    echo "[entrypoint] download failed, falling back to bundled seed"
   fi
   if [ -n "$SEED_FILE" ] && [ -f "$SEED_FILE" ]; then
     for n in $(seq 1 30); do
       if psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; then break; fi
       echo "[entrypoint] database not ready yet, waiting ($n/30)"; sleep 4
     done
+    echo "[entrypoint] importing bundled seed: $SEED_FILE"
     if gunzip -c "$SEED_FILE" | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 2>/tmp/seed_import.err; then
       echo "[entrypoint] seed imported"
+      write_state "true" "seed imported from $SEED_FILE"
     else
-      echo "[entrypoint] seed import failed:"; tail -5 /tmp/seed_import.err 2>/dev/null
+      echo "[entrypoint] seed import failed:"; tail -20 /tmp/seed_import.err 2>/dev/null
+      write_state "false" "seed import failed: $(tail -3 /tmp/seed_import.err 2>/dev/null | tr '\n' ' ')"
     fi
   else
     echo "[entrypoint] no seed available, skipping import"
+    write_state "false" "no seed file found in image"
   fi
 else
   echo "IMPORT_SEED != true, skipping"
+  write_state "skipped" "IMPORT_SEED disabled"
 fi
 
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then

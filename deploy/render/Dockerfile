@@ -24,6 +24,9 @@ RUN npm run build -w @aihot/web && npm prune --omit=dev --no-audit --no-fund
 FROM base
 ENV NODE_ENV=production
 COPY --from=build --chown=node:node /app /app
+# 显式把最新种子打进镜像（独立 COPY：种子文件内容一变，这一层就会重新 COPY，
+# 不依赖 COPY . . 的整层缓存，避免一直导入旧快照）。entrypoint 导入 /app/seed.sql.gz。
+COPY deploy/render/seed.sql.gz /app/seed.sql.gz
 RUN chmod +x /app/deploy/render/entrypoint.sh \
  && mkdir -p /tmp/data \
  && chown node:node /tmp/data
