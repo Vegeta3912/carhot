@@ -16,9 +16,14 @@ mkdir -p "$AIHOT_DATA_DIR"
 # 种子用 pg_dump --clean --if-exists 生成，每条建表前自带 DROP TABLE IF EXISTS，
 # 所以非空库导入也是安全的，不用区分空库/非空库，也不依赖面板手动加变量。
 # 想停掉同步、只保留当前库，把 IMPORT_SEED 设成 false 即可。
+# Render 的免费 Postgres 会休眠，冷启动时连接会被拒；先等库可连再导入，避免静默失败。
 # `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
 if [ "${IMPORT_SEED:-true}" = "true" ] && [ -f deploy/render/seed.sql.gz ]; then
   echo "[entrypoint] importing seed snapshot (IMPORT_SEED=${IMPORT_SEED})"
+  for n in $(seq 1 30); do
+    if psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; then break; fi
+    echo "[entrypoint] database not ready yet, waiting ($n/30)"; sleep 4
+  done
   gunzip -c deploy/render/seed.sql.gz \
     | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' \
     | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 \
