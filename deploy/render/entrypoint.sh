@@ -15,22 +15,37 @@ export PGSSLMODE="${PGSSLMODE:-require}"
 mkdir -p "$AIHOT_DATA_DIR"
 
 # 导入种子快照：IMPORT_SEED=true（默认）时，每次部署都把远端库同步成本地最新快照。
+# 种子优先从 GitHub 拉取最新版（绕过镜像构建缓存，避免一直导入旧快照），
+# 拉取失败再回退到镜像内自带的 seed.sql.gz。
 # 种子用 pg_dump --clean --if-exists 生成，每条建表前自带 DROP TABLE IF EXISTS，
 # 所以非空库导入也是安全的，不用区分空库/非空库，也不依赖面板手动加变量。
 # 想停掉同步、只保留当前库，把 IMPORT_SEED 设成 false 即可。
 # Render 的免费 Postgres 会休眠，冷启动时连接会被拒；先等库可连再导入，避免静默失败。
 # `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
-if [ "${IMPORT_SEED:-true}" = "true" ] && [ -f deploy/render/seed.sql.gz ]; then
-  echo "[entrypoint] importing seed snapshot (IMPORT_SEED=${IMPORT_SEED})"
-  for n in $(seq 1 30); do
-    if psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; then break; fi
-    echo "[entrypoint] database not ready yet, waiting ($n/30)"; sleep 4
-  done
-  gunzip -c deploy/render/seed.sql.gz \
-    | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' \
-    | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 \
-    && echo "[entrypoint] seed imported" \
-    || echo "[entrypoint] seed import failed; migrations will try to build the schema instead"
+if [ "${IMPORT_SEED:-true}" = "true" ]; then
+  SEED_URL="${SEED_URL:-https://raw.githubusercontent.com/Vegeta3912/carhot/main/deploy/render/seed.sql.gz}"
+  SEED_FILE=""
+  echo "[entrypoint] fetching latest seed from $SEED_URL"
+  if node -e 'const u=process.env.SEED_URL;fetch(u).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.arrayBuffer()}).then(b=>require("fs").writeFileSync("/tmp/seed.sql.gz",Buffer.from(b))).catch(e=>{console.error("download failed:",e.message);process.exit(1)})' 2>/dev/null && [ -s /tmp/seed.sql.gz ]; then
+    SEED_FILE=/tmp/seed.sql.gz
+    echo "[entrypoint] downloaded seed ($(wc -c < /tmp/seed.sql.gz) bytes)"
+  elif [ -f deploy/render/seed.sql.gz ]; then
+    SEED_FILE=deploy/render/seed.sql.gz
+    echo "[entrypoint] download failed, falling back to bundled seed"
+  else
+    echo "[entrypoint] no seed available, skipping import"
+  fi
+  if [ -n "$SEED_FILE" ] && [ -f "$SEED_FILE" ]; then
+    for n in $(seq 1 30); do
+      if psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; then break; fi
+      echo "[entrypoint] database not ready yet, waiting ($n/30)"; sleep 4
+    done
+    gunzip -c "$SEED_FILE" \
+      | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' \
+      | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 \
+      && echo "[entrypoint] seed imported, articles=$(psql "$DATABASE_URL" -Atc "select count(*) from articles" 2>/dev/null)" \
+      || echo "[entrypoint] seed import failed; migrations will try to build the schema instead"
+  fi
 fi
 
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
