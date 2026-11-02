@@ -22,41 +22,38 @@ mkdir -p "$AIHOT_DATA_DIR"
 # 想停掉同步、只保留当前库，把 IMPORT_SEED 设成 false 即可。
 # Render 的免费 Postgres 会休眠，冷启动时连接会被拒；先等库可连再导入，避免静默失败。
 # `\restrict` 是 pg_dump 16.10+ 输出的元命令，低版本 psql 不认，先剔掉。
-# 启动诊断写进 web 静态目录，部署后 curl https://<站>/render-boot.txt 即可看到容器内实况。
-BOOT_LOG=/app/build/client/render-boot.txt
-mkdir -p "$(dirname "$BOOT_LOG")"
-echo "boot $(date -u +%FT%TZ) IMPORT_SEED=${IMPORT_SEED:-true}" > "$BOOT_LOG"
-
+# 种子优先从 jsdelivr CDN 拉最新版（容器内可达性优于 raw.githubusercontent，且绕过镜像构建缓存），
+# 再回退 raw.githubusercontent，最后回退镜像内自带的 seed.sql.gz。
 if [ "${IMPORT_SEED:-true}" = "true" ]; then
-  SEED_URL="${SEED_URL:-https://raw.githubusercontent.com/Vegeta3912/carhot/main/deploy/render/seed.sql.gz}"
   SEED_FILE=""
-  echo "[entrypoint] fetching latest seed from $SEED_URL" | tee -a "$BOOT_LOG"
-  if node -e 'const u=process.env.SEED_URL;fetch(u).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.arrayBuffer()}).then(b=>require("fs").writeFileSync("/tmp/seed.sql.gz",Buffer.from(b))).catch(e=>{console.error("download failed:",e.message);process.exit(1)})' 2>/dev/null && [ -s /tmp/seed.sql.gz ]; then
-    SEED_FILE=/tmp/seed.sql.gz
-    echo "[entrypoint] downloaded seed ($(wc -c < /tmp/seed.sql.gz) bytes) from $SEED_URL" | tee -a "$BOOT_LOG"
-  elif [ -f deploy/render/seed.sql.gz ]; then
+  for SRC in \
+    "https://cdn.jsdelivr.net/gh/Vegeta3912/carhot@main/deploy/render/seed.sql.gz" \
+    "https://raw.githubusercontent.com/Vegeta3912/carhot/main/deploy/render/seed.sql.gz"; do
+    echo "[entrypoint] fetching seed: $SRC"
+    if node -e "const u='$SRC';fetch(u).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('/tmp/seed.sql.gz',Buffer.from(b))).catch(e=>{console.error('download failed:',e.message);process.exit(1)})" 2>/dev/null && [ -s /tmp/seed.sql.gz ]; then
+      SEED_FILE=/tmp/seed.sql.gz
+      break
+    fi
+  done
+  if [ -z "$SEED_FILE" ] && [ -f deploy/render/seed.sql.gz ]; then
     SEED_FILE=deploy/render/seed.sql.gz
-    echo "[entrypoint] download failed, falling back to bundled seed $(wc -c < deploy/render/seed.sql.gz) bytes" | tee -a "$BOOT_LOG"
-  else
-    echo "[entrypoint] no seed available, skipping import" | tee -a "$BOOT_LOG"
+    echo "[entrypoint] download failed, falling back to bundled seed"
   fi
   if [ -n "$SEED_FILE" ] && [ -f "$SEED_FILE" ]; then
-    READY="no"
     for n in $(seq 1 30); do
-      if psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; then READY="yes"; break; fi
-      echo "[entrypoint] database not ready yet, waiting ($n/30)" | tee -a "$BOOT_LOG"; sleep 4
+      if psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; then break; fi
+      echo "[entrypoint] database not ready yet, waiting ($n/30)"; sleep 4
     done
-    echo "db_ready=$READY before import" | tee -a "$BOOT_LOG"
-    if gunzip -c "$SEED_FILE" \
-      | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' \
-      | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 2>>"$BOOT_LOG"; then
-      echo "seed imported OK, articles=$(psql "$DATABASE_URL" -Atc "select count(*) from articles" 2>/dev/null)" | tee -a "$BOOT_LOG"
+    if gunzip -c "$SEED_FILE" | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d' | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 2>/tmp/seed_import.err; then
+      echo "[entrypoint] seed imported"
     else
-      echo "seed import FAILED" | tee -a "$BOOT_LOG"
+      echo "[entrypoint] seed import failed:"; tail -5 /tmp/seed_import.err 2>/dev/null
     fi
+  else
+    echo "[entrypoint] no seed available, skipping import"
   fi
 else
-  echo "IMPORT_SEED != true, skipping" | tee -a "$BOOT_LOG"
+  echo "IMPORT_SEED != true, skipping"
 fi
 
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
