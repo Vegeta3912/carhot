@@ -202,7 +202,8 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
 }
 
 export async function registerContentJobs(boss: PgBoss) {
-  await work(boss, QUEUES.analyze, { localConcurrency: 6, pollingIntervalSeconds: 2 }, ({ articleId, attemptTag }) => processArticle(articleId, { attemptTag }));
+  // 免费模型档的账户只容忍约 4 路并发，用 ANALYZE_CONCURRENCY 调低（默认 6）。
+  await work(boss, QUEUES.analyze, { localConcurrency: Number(process.env.ANALYZE_CONCURRENCY ?? 6), pollingIntervalSeconds: 2 }, ({ articleId, attemptTag }) => processArticle(articleId, { attemptTag }));
 }
 
 /**

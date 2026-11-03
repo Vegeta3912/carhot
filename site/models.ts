@@ -18,6 +18,11 @@ export const PRESETS: Record<string, ModelPreset> = {
     extra: { thinking: { type: "enabled", clear_thinking: false }, reasoning_effort: "high", top_p: 0.95 }, jsonMode: true, vision: true,
     scoreCall: { temperature: 1, maxTokens: 65_536, timeoutMs: 180_000 },
   },
+  // 免费兜底档：账户余额不足时用它跑全部步骤。关掉思考，结构化任务又快又省 token；纯文本，不读图。
+  "glm-4.5-flash": {
+    service: "zhipu", model: "glm-4.5-flash", baseUrlEnv: "ZHIPU_BASE_URL", apiKeyEnv: "ZHIPU_API_KEY",
+    extra: { thinking: { type: "disabled" } }, jsonMode: true,
+  },
   // DeepSeek Flash reasons by default; structured tasks switch it off. deepseek-flash-think keeps it on,
   // with room in the output for the reasoning.
   "deepseek-flash": {
