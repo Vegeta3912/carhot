@@ -15,7 +15,7 @@ NODE="${NODE_BIN:-/opt/homebrew/bin/node}"
 
 if [ -z "$KEY" ]; then
   echo "用法：bash scripts/setup-model.sh <你的 API Key> [--collect]" >&2
-  echo "  key 从 https://open.bigmodel.cn → 控制台「API 密钥」新建后复制" >&2
+  echo "  key 从模型平台控制台复制（DeepSeek: https://platform.deepseek.com/api_keys）" >&2
   exit 1
 fi
 

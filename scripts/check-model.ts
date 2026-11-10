@@ -1,27 +1,23 @@
 // 检查 .env 里配的模型是不是真的能用：发一次最小请求，报告延迟、JSON 模式、用量。
 // 不用连数据库，只要 .env：
-//   node --env-file=.env scripts/check-model.ts                  # 测 LLM_MODEL（.env 里的兜底模型）
-//   node --env-file=.env scripts/check-model.ts glm-5.3-flash    # 测指定模型（用同一个 key 和端点）
+//   node --env-file=.env scripts/check-model.ts                   # 测 LLM_MODEL
+//   node --env-file=.env scripts/check-model.ts deepseek-v4-pro   # 测指定模型（用同一个 key 和端点）
 // 主请求失败时会自动再试一次不带 response_format 的版本，
 // 好区分「模型连不上」和「模型不支持 JSON 模式（设 LLM_JSON_MODE=false 即可）」。
 const baseUrl = (process.env.LLM_BASE_URL ?? "").replace(/\/$/, "");
-const apiKey = process.env.ZHIPU_API_KEY ?? process.env.LLM_API_KEY ?? "";
+const apiKey = process.env.LLM_API_KEY ?? "";
 const model = process.argv[2] ?? process.env.LLM_MODEL ?? "";
 const jsonMode = process.env.LLM_JSON_MODE !== "false";
-// 带 5.x 的型号是「始终思考」的，传 thinking:disabled 会被直接拒（错误码 1210），只能用 reasoning_effort。
-const alwaysThinks = /(^|-)5\./.test(model) || /^glm-5/.test(model);
-const extra: Record<string, unknown> = alwaysThinks
-  ? { thinking: { type: "enabled" }, reasoning_effort: "low" }
-  : process.env.LLM_EXTRA_JSON
-    ? (() => {
-      try {
-        return JSON.parse(process.env.LLM_EXTRA_JSON!) as Record<string, unknown>;
-      } catch {
-        console.error("LLM_EXTRA_JSON 不是合法 JSON，先修好它再跑。");
-        process.exit(1);
-      }
-    })()
-    : {};
+const extra: Record<string, unknown> = process.env.LLM_EXTRA_JSON
+  ? (() => {
+    try {
+      return JSON.parse(process.env.LLM_EXTRA_JSON!) as Record<string, unknown>;
+    } catch {
+      console.error("LLM_EXTRA_JSON 不是合法 JSON，先修好它再跑。");
+      process.exit(1);
+    }
+  })()
+  : {};
 
 if (!baseUrl || !apiKey || !model) {
   const missing = [!baseUrl && "LLM_BASE_URL", !apiKey && "LLM_API_KEY", !model && "LLM_MODEL"].filter(Boolean);
