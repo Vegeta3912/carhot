@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# 把本地数据库导成瘦身种子，然后：
-#   1) 直接写进 Neon 线上库（主路径：站点立刻看到新数据，不用重新部署）；
-#   2) 可选：分片推到 GitHub 并触发 Render 部署（灾备/重建路径，PUSH_SEED_GIT=1 时才走）。
-# 用法：bash scripts/push-seed.sh            （automation 每天 17:00 调用）
-#       PUSH_SEED_GIT=1 bash scripts/push-seed.sh   （同时刷新仓库里的种子分片）
+# 把本地数据库导成瘦身种子，然后推到仓库分片并让 GitHub Actions 把它导进线上 Neon 库。
+# 为什么不在本机直接导：本机上行 ~100KB/s，190MB 的 SQL 要摊一个多小时，白天跑会把办公网占满；
+# GitHub 托管 runner 和 Neon（us-east-2）同区，几分钟导完。
+# 用法：bash scripts/push-seed.sh                    （automation 每天 17:00 调用，默认 ci 模式）
+#       NEON_SYNC=local bash scripts/push-seed.sh    （本机直连写 Neon，仅应急/没 runner 时）
 # 背景：git push 与 GitHub API 的 >10MB 单文件上传在本机都会失败（408/401），
-#       所以切成 4MB 分片逐片上传，Render entrypoint 按 seed-manifest.json 拼接。
+#       所以切成 4MB 分片逐片上传，导入端按 seed-manifest.json 拼接校验。
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,7 +19,7 @@ MANIFEST="$REPO/deploy/render/seed-manifest.json"
 # Neon 线上库连接串（直连端点，勿用 -pooler）。放在仓库根 .neon-url，已 gitignore。
 NEON_URL_FILE="$REPO/.neon-url"
 SHA_FILE="$REPO/.neon-last-sha"
-PUSH_SEED_GIT="${PUSH_SEED_GIT:-0}"
+NEON_SYNC="${NEON_SYNC:-ci}"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -45,34 +45,21 @@ if [ -f "$SHA_FILE" ] && [ "$(cat "$SHA_FILE")" = "$LOCAL_SHA" ]; then
   exit 0
 fi
 
-neon_url() {
-  if [ -n "${NEON_DATABASE_URL:-}" ]; then printf '%s' "$NEON_DATABASE_URL"
-  elif [ -f "$NEON_URL_FILE" ]; then tr -d '[:space:]' < "$NEON_URL_FILE"
+if [ "$NEON_SYNC" = "local" ]; then
+  NEON_URL=""
+  if [ -n "${NEON_DATABASE_URL:-}" ]; then NEON_URL="$NEON_DATABASE_URL"
+  elif [ -f "$NEON_URL_FILE" ]; then NEON_URL="$(tr -d '[:space:]' < "$NEON_URL_FILE")"
   fi
-}
-
-# 导入前先 DROP SCHEMA pgboss CASCADE：pgboss 分区表用 --clean 逐表删会踩
-# 「约束继承自父表不能直接 DROP」与分区互 FK 两个坑，整片 CASCADE 最省事。
-# 期间站点会报错几分钟（表被重建），和以前 Render 重部署的窗口一致。
-NEON_URL="$(neon_url)"
-if [ -n "$NEON_URL" ]; then
-  log "写入 Neon 线上库（约 3-8 分钟，期间站点短暂报错）"
-  if { echo "DROP SCHEMA IF EXISTS pgboss CASCADE;"
-       gunzip -c "$TMP/seed.sql.gz" | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d'
-     } | psql "$NEON_URL" -q -v ON_ERROR_STOP=1; then
-    printf '%s' "$LOCAL_SHA" > "$SHA_FILE"
-    log "Neon 已更新"
-  else
-    log "Neon 导入失败，保留上次数据，继续尝试 GitHub 种子推送"
-    PUSH_SEED_GIT=1
-  fi
-else
-  log "未配置 Neon 连接串（$NEON_URL_FILE），跳过线上同步"
-  PUSH_SEED_GIT=1
-fi
-
-if [ "$PUSH_SEED_GIT" != "1" ]; then
-  log "跳过 GitHub 种子推送（需要时加 PUSH_SEED_GIT=1 强制）"
+  [ -n "$NEON_URL" ] || { log "缺少 Neon 连接串（$NEON_URL_FILE）"; exit 1; }
+  # 导入前先 DROP SCHEMA pgboss CASCADE：分区表用 --clean 逐表删会踩
+  # 「约束继承自父表不能直接 DROP」与分区互 FK 两个坑，整片 CASCADE 最省事。
+  # 期间站点会报错几分钟（表被重建）。
+  log "本机直连写 Neon（上行 100KB/s 时约 1 小时）"
+  { echo "DROP SCHEMA IF EXISTS pgboss CASCADE;"
+    gunzip -c "$TMP/seed.sql.gz" | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d'
+  } | psql "$NEON_URL" -q -v ON_ERROR_STOP=1
+  printf '%s' "$LOCAL_SHA" > "$SHA_FILE"
+  log "Neon 已更新"
   exit 0
 fi
 
@@ -136,4 +123,12 @@ print(json.dumps({"message":"chore: 刷新 Render 种子 "+sys.argv[1],"tree":sy
 ' "$(date +%F)" "$NEWTREE" "$BASE" | gh api "repos/$OWNER_REPO/git/commits" --method POST --input /dev/stdin --jq '.sha')
 gh api "repos/$OWNER_REPO/git/refs/heads/$BRANCH" --method POST --input <(printf '{"sha":"%s"}' "$COMMIT") >/dev/null
 
-log "完成 commit ${COMMIT}, 触发 Render 部署"
+log "完成 commit ${COMMIT}"
+
+# 种子进了仓库，让 runner 把数据导进 Neon（站点读的就是这个库，不需要重新部署）。
+log "触发 GitHub Actions 导入 Neon"
+gh workflow run sync-neon.yml --repo "$OWNER_REPO" --ref "$BRANCH" || {
+  log "触发失败，可手动：gh workflow run sync-neon.yml --repo $OWNER_REPO"
+  exit 1
+}
+log "已触发；进度看 https://github.com/$OWNER_REPO/actions/workflows/sync-neon.yml"

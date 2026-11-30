@@ -1,0 +1,67 @@
+name: Sync Neon
+
+# 把仓库里的分片种子导进线上 Neon 库。
+#
+# 为什么在 GitHub 跑而不是本机跑：本机上行只有 ~100KB/s，190MB 的 SQL 要摊一个多小时，
+# 白天跑会把办公网占满；GitHub 托管 runner 在美境，和 Neon（us-east-2）同区，几分钟导完。
+# 触发方式：本机 scripts/push-seed.sh 推完分片后 `gh workflow run sync-neon.yml`。
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: sync-neon
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 拼接分片并校验 sha256
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          m = json.loads(pathlib.Path("deploy/render/seed-manifest.json").read_text())
+          out = pathlib.Path("/tmp/seed.sql.gz").open("wb")
+          h = hashlib.sha256()
+          for part in m["parts"]:
+              buf = (pathlib.Path("deploy/render/seed-chunks") / part["name"]).read_bytes()
+              h.update(buf)
+              out.write(buf)
+          out.close()
+          got = h.hexdigest()
+          print("assembled bytes:", pathlib.Path("/tmp/seed.sql.gz").stat().st_size)
+          if got != m["sha256"]:
+              raise SystemExit(f"sha mismatch: {got} != {m['sha256']}")
+          print("sha ok", got)
+          PY
+
+      - name: 导入 Neon
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEON_DATABASE_URL:-}" ]; then
+            echo "缺少仓库 secret NEON_DATABASE_URL" >&2
+            exit 1
+          fi
+          psql --version
+          # 导入前整片清掉 pgboss：分区表的 DROP CONSTRAINT/DROP TABLE 互相依赖，
+          # 逐条删会连环失败；public 的 FK 删除必须保留（否则 DROP TABLE stories 会挂）。
+          { echo "DROP SCHEMA IF EXISTS pgboss CASCADE;"
+            gunzip -c /tmp/seed.sql.gz | sed -e '/^\\restrict /d' -e '/^\\unrestrict /d'
+          } | psql "$NEON_DATABASE_URL" -q -v ON_ERROR_STOP=1
+
+      - name: 核对行数
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          psql "$NEON_DATABASE_URL" -c "
+            select (select count(*) from articles) as articles,
+                   (select count(*) from analyses) as analyses,
+                   (select count(*) from publications) as publications,
+                   (select count(*) from stories) as stories,
+                   pg_size_pretty(pg_database_size(current_database())) as db_size;"
