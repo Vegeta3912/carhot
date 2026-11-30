@@ -1,0 +1,34 @@
+{
+  "format": "chunked-seed-v1",
+  "parts": [
+    {
+      "name": "part-aa"
+    },
+    {
+      "name": "part-ab"
+    },
+    {
+      "name": "part-ac"
+    },
+    {
+      "name": "part-ad"
+    },
+    {
+      "name": "part-ae"
+    },
+    {
+      "name": "part-af"
+    },
+    {
+      "name": "part-ag"
+    },
+    {
+      "name": "part-ah"
+    },
+    {
+      "name": "part-ai"
+    }
+  ],
+  "sha256": "47f086360c20cbd471d2372f59db1559ae3246161ed9169a6e607216662eb128",
+  "bytes": 36150980
+}

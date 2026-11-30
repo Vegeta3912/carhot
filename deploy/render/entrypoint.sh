@@ -43,12 +43,41 @@ write_state() {
 # 否则 DROP TABLE（如 stories）会因 facts_story_id_fkey 之类依赖失败（这一坑在只导空库时会被掩盖）。
 if [ "${IMPORT_SEED:-true}" = "true" ]; then
   SEED_FILE=""
-  if [ -f /app/seed.sql.gz ]; then
-    SEED_FILE=/app/seed.sql.gz
-  elif [ -f /app/deploy/render/seed.sql.gz ]; then
-    SEED_FILE=/app/deploy/render/seed.sql.gz
-  elif [ -f deploy/render/seed.sql.gz ]; then
-    SEED_FILE=deploy/render/seed.sql.gz
+  # 分片种子（GitHub API 对 >10MB 的单文件上传会 401，因此把种子切成 4MB 片逐片提交）。
+  # manifest 存在时优先拼接分片并校验 sha256，失败就落到下面的整包种子兜底。
+  MANIFEST=""
+  for candidate in /app/deploy/render/seed-manifest.json /app/seed-manifest.json deploy/render/seed-manifest.json; do
+    if [ -f "$candidate" ]; then MANIFEST="$candidate"; break; fi
+  done
+  if [ -n "$MANIFEST" ]; then
+    CHUNK_DIR="$(dirname "$MANIFEST")/seed-chunks"
+    if node -e '
+      const fs=require("fs"),crypto=require("crypto");
+      const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+      const out=fs.openSync(process.argv[2],"w");
+      const hash=crypto.createHash("sha256");
+      for(const p of m.parts){
+        const buf=fs.readFileSync(process.argv[3]+"/"+p.name);
+        hash.update(buf); fs.writeSync(out,buf);
+      }
+      fs.closeSync(out);
+      const got=hash.digest("hex");
+      if(got!==m.sha256){console.error("chunk seed sha mismatch",got,m.sha256);process.exit(1);}
+      console.log("[entrypoint] chunked seed assembled",m.parts.length,"parts",m.bytes,"bytes");
+    ' "$MANIFEST" /tmp/seed-chunks.sql.gz "$CHUNK_DIR"; then
+      SEED_FILE=/tmp/seed-chunks.sql.gz
+    else
+      echo "[entrypoint] chunked seed assembly failed, falling back to single file"
+    fi
+  fi
+  if [ -z "$SEED_FILE" ]; then
+    if [ -f /app/seed.sql.gz ]; then
+      SEED_FILE=/app/seed.sql.gz
+    elif [ -f /app/deploy/render/seed.sql.gz ]; then
+      SEED_FILE=/app/deploy/render/seed.sql.gz
+    elif [ -f deploy/render/seed.sql.gz ]; then
+      SEED_FILE=deploy/render/seed.sql.gz
+    fi
   fi
   if [ -n "$SEED_FILE" ] && [ -f "$SEED_FILE" ]; then
     for n in $(seq 1 30); do
