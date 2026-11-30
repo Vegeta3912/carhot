@@ -1,15 +1,15 @@
 # Render Blueprint：https://render.com/docs/blueprint-spec
 # 免费层的两个硬限制决定了这里的写法：
-#   1. 免费 Postgres 只有 1GB，且创建 30 天后过期（到期前把 DATABASE_URL 换成 Neon 即可继续用）；
-#   2. 免费 Web Service 512MB / 0.1 CPU，15 分钟无访问休眠，冷启动约 1 分钟。
+#   1. 免费 Web Service 512MB / 0.1 CPU，15 分钟无访问休眠，冷启动约 1 分钟；
+#   2. 免费 Postgres 只有 1GB 且创建 30 天后过期——本站已于 2026-11-30 迁到 Neon，
+#      因此不再在 Blueprint 里声明 databases，DATABASE_URL 改为面板手填（sync: false）。
 # 采集与模型分析不在这里跑（免费层也没有 worker），站点在这里只读渲染。
-databases:
-  - name: carhot-db
-    databaseName: carhot
-    user: carhot
-    plan: free
-    region: singapore
-    postgresMajorVersion: "17"
+#
+# 迁 Neon 的注意事项：
+#   - 用「直连」端点（去掉 -pooler），不要用 pooler：pg-boss 建分区表与启动迁移走事务/会话状态，
+#     PgBouncer 事务模式会踩坑；单容器连接数远低于 Neon 直连上限（100）。
+#   - 连接串去掉 channel_binding=require：node-postgres 不支持 SCRAM channel binding，留着只会被忽略。
+#   - Neon 免费版 0.5GB 存储 / 191.9 计算小时，闲置约 5 分钟自动挂起，冷启动约 0.5 秒。
 
 services:
   - type: web
@@ -20,10 +20,9 @@ services:
     dockerfilePath: ./deploy/render/Dockerfile
     dockerContext: .
     envVars:
+      # Neon 直连串，在 Render 面板 Environment 里手填（含密码，不入库）
       - key: DATABASE_URL
-        fromDatabase:
-          name: carhot-db
-          property: connectionString
+        sync: false
       - key: NODE_ENV
         value: production
       - key: SITE_URL
@@ -43,6 +42,9 @@ services:
         value: "false"
       - key: RUN_MIGRATIONS
         value: "true"
-      # 首次启动时把 deploy/render/seed.sql.gz 灌进空库；库里已有表就跳过
+      # 容器启动时不再导入种子：库已迁 Neon，逐日数据由本机 17:00 的
+      # scripts/push-seed.sh 直接写进 Neon（跨区域逐条语句 150ms 延迟，
+      # 在 0.1 CPU 的免费实例上导 190MB 会顶到启动超时）。
+      # 需要从种子整体重建时，在面板里临时改成 true 再手动部署一次。
       - key: IMPORT_SEED
-        value: "true"
+        value: "false"

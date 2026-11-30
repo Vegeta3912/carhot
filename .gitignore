@@ -1,6 +1,9 @@
 .env
 .env.*
 !.env.example
+# 线上 Neon 库连接串与上次同步标记（scripts/push-seed.sh）
+.neon-url
+.neon-last-sha
 node_modules/
 dist/
 .cache/
