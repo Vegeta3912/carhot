@@ -25,6 +25,12 @@ export const PRESETS: Record<string, ModelPreset> = {
   },
   // DeepSeek Flash reasons by default; structured tasks switch it off. deepseek-flash-think keeps it on,
   // with room in the output for the reasoning.
+  // ModelScope 第二把 key，和 default 同一个模型/参数，但独立密钥与独立熔断桶。
+  // modules/model-rotation 在 default 每日额度耗尽后切到这里，仍不行才去 DeepSeek。
+  "modelscope-2": {
+    service: "modelscope", model: "Qwen/Qwen3.8-Flash-Next",
+    baseUrlEnv: "MODELSCOPE2_BASE_URL", apiKeyEnv: "MODELSCOPE2_API_KEY", jsonMode: true,
+  },
   "deepseek-flash": {
     service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY",
     extra: { thinking: { type: "disabled" } }, jsonMode: true,

@@ -1,21 +1,26 @@
-// 本站的模型轮转：每天先用 ModelScope（免费额度），额度用完切 DeepSeek。
-// 框架的 fallbackModel 只在服务宕机时切换，额度耗尽属于"明确拒绝"不会自动切，所以本站自己调度。
-// schedule 由 worker 加载（site/modules/server.ts 装配），状态写在 settings，切换带审计。
+// 本站的模型顺位：ModelScope key1（default）→ ModelScope key2（modelscope-2）→ DeepSeek。
+// 每天无条件从 key1 重新开始；额度耗尽（429/402）才往下走，key2 不可用（401/403，例如未绑定
+// 阿里云账号）就跳过它直接去 DeepSeek。框架的 fallbackModel 只在宕机时切换，额度拒绝不会自动切，
+// 所以本站自己调度。schedule 由 worker 加载（site/modules/server.ts 装配），状态写在 settings，切换带审计。
 import { defineServerModule } from "@aihot/backend/modules";
 import { sql } from "@aihot/backend/db";
-import { capabilities, modelSources, invalidateModelCache } from "@aihot/backend/editorial/models";
+import { modelSources, invalidateModelCache } from "@aihot/backend/editorial/models";
 import { audit } from "@aihot/backend/audit";
 
 const ACTOR = "model-rotation";
 const STATE_KEY = "model-rotation.state";
-const PRIMARY = "default"; // default 预设 = .env 的 LLM_* = ModelScope
-const BACKUP = "deepseek-flash"; // 具名预设，DeepSeek，额度用完时切过去
+const PRIMARY = "default"; // default 预设 = .env 的 LLM_* = ModelScope key1
+const SECOND = "modelscope-2"; // 具名预设 = .env 的 MODELSCOPE2_* = ModelScope key2
+const SECOND_MODEL = "Qwen/Qwen3.8-Flash-Next"; // 必须和 site/models.ts 的 modelscope-2 保持一致
+const BACKUP = "deepseek-flash"; // 具名预设，DeepSeek，两把 ModelScope key 都不行时用
+
+type Provider = "modelscope" | "modelscope2" | "deepseek";
 
 interface State {
-  /** 北京时间日期 YYYY-MM-DD，当天已重置回 ModelScope。 */
+  /** 北京时间日期 YYYY-MM-DD，当天已重置回 ModelScope key1。 */
   resetDate?: string;
-  /** 当前实际在用的供应商：modelscope | deepseek。 */
-  provider?: string;
+  /** 当前实际在用的顺位。旧状态里的 "modelscope" 即 key1。 */
+  provider?: Provider;
   changedAt?: string;
   reason?: string;
 }
@@ -36,95 +41,127 @@ async function writeState(state: State): Promise<void> {
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
 }
 
-async function currentProvider(): Promise<string> {
+async function currentProvider(): Promise<Provider> {
   const sources = await modelSources();
   const chosen = new Set(Object.values(sources).map((s) => s.model));
   if (chosen.has(BACKUP)) return "deepseek";
+  if (chosen.has(SECOND)) return "modelscope2";
   return "modelscope";
 }
 
-/** 清掉所有模型覆盖，让每一步回到 default（ModelScope）。 */
-async function switchToPrimary(reason: string): Promise<number> {
-  const caps = Object.keys(capabilities());
-  const rows = await sql<{ key: string }[]>`SELECT key FROM settings WHERE key LIKE 'models.%' AND key != ${STATE_KEY}`;
+/** 把每一步切到指定预设；model=null 表示清掉覆盖回到 default（key1）。 */
+async function switchTo(model: string | null, action: string, reason: string): Promise<number> {
   const before = await modelSources();
-  for (const { key } of rows) await sql`DELETE FROM settings WHERE key = ${key}`;
-  invalidateModelCache();
-  if (rows.length) await audit(ACTOR, "models.switch", "model-rotation:reset", reason, before, await modelSources());
-  return rows.length;
-}
-
-/** 把每一步切到 DeepSeek 具名预设。 */
-async function switchToBackup(reason: string): Promise<number> {
-  const sources = await modelSources();
-  const before = sources;
-  let n = 0;
-  for (const key of Object.keys(sources)) {
-    await sql`INSERT INTO settings (key, value, updated_by) VALUES (${`models.${key}`}, ${sql.json({ model: BACKUP } as never)}, ${ACTOR})
-              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
-    n++;
+  const steps = Object.keys(before);
+  if (model === null) {
+    const rows = await sql<{ key: string }[]>`SELECT key FROM settings WHERE key LIKE 'models.%'`;
+    for (const { key } of rows) await sql`DELETE FROM settings WHERE key = ${key}`;
+  } else {
+    for (const key of steps) {
+      await sql`INSERT INTO settings (key, value, updated_by) VALUES (${`models.${key}`}, ${sql.json({ model } as never)}, ${ACTOR})
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
+    }
   }
   invalidateModelCache();
-  await audit(ACTOR, "models.switch", "model-rotation:fallback", reason, before, await modelSources());
-  return n;
+  await audit(ACTOR, "models.switch", action, reason, before, await modelSources());
+  return steps.length;
 }
 
-/** 发一个最小请求探测 ModelScope 免费额度是否耗尽。返回 true 表示额度已用完。 */
-async function modelScopeExhausted(): Promise<boolean> {
-  const base = (process.env.LLM_BASE_URL ?? "").replace(/\/$/, "");
-  const key = process.env.LLM_API_KEY ?? "";
-  if (!base || !key) return false; // 没配就别乱切
+type ProbeState = "ok" | "exhausted" | "unusable" | "unknown";
+interface Probe { state: ProbeState; status: number; note: string }
+
+/** 最小 chat 请求探测额度。402/429=额度耗尽；401/403=密钥不可用；网络不通=unknown，不据此切换。 */
+async function probe(baseUrl: string, apiKey: string, model: string): Promise<Probe> {
+  const base = (baseUrl ?? "").replace(/\/$/, "");
+  if (!base || !apiKey) return { state: "unusable", status: 0, note: "未配置密钥" };
   try {
     const res = await fetch(`${base}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model: process.env.LLM_MODEL ?? "default",
-        messages: [{ role: "user", content: "ping" }],
-        max_tokens: 1,
-      }),
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model: model || "default", messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),
       signal: AbortSignal.timeout(15000),
     });
-    if (res.ok) return false;
-    // 429 / 402 都视为额度问题：ModelScope 的免费额度耗尽走 429，账号类拒绝走 402。
-    return res.status === 429 || res.status === 402;
-  } catch {
-    return false; // 网络不通不算额度耗尽；等下次联网再判断
+    if (res.ok) return { state: "ok", status: res.status, note: "" };
+    // 读一小段错误体，403 的「未绑定阿里云账号」这类原因要能在审计里看到。
+    const body = (await res.text().catch(() => "")).slice(0, 200);
+    const state: ProbeState = res.status === 429 || res.status === 402 ? "exhausted"
+      : res.status === 401 || res.status === 403 ? "unusable" : "unknown";
+    return { state, status: res.status, note: body };
+  } catch (error) {
+    return { state: "unknown", status: 0, note: String((error as { message?: string })?.message ?? error).slice(0, 200) };
   }
 }
 
-/** 每 10 分钟跑一次：新的一天联网后重置回 ModelScope；当天额度用完则切 DeepSeek。 */
+function probePrimary(): Promise<Probe> {
+  return probe(process.env.LLM_BASE_URL ?? "", process.env.LLM_API_KEY ?? "", process.env.LLM_MODEL ?? "");
+}
+
+function probeSecond(): Promise<Probe> {
+  return probe(process.env.MODELSCOPE2_BASE_URL ?? "", process.env.MODELSCOPE2_API_KEY ?? "", SECOND_MODEL);
+}
+
+function describe(p: Probe): string {
+  return `${p.state}(HTTP ${p.status}${p.note ? ` ${p.note}` : ""})`;
+}
+
+/** 每 10 分钟跑一次：新的一天回 key1；当前 key 撑不住就顺位往下切。 */
 export async function rotateModel(): Promise<Record<string, unknown>> {
   const today = beijingDate();
   const state = await readState();
-  const provider = await currentProvider();
-  const needsDailyTry = state.resetDate !== today; // 新的一天：必须重新确认 ModelScope 额度（每天刷新）
+  let provider = await currentProvider();
 
-  // 已是 DeepSeek 且今天已确认过额度用完：静静等待明天，不再重复探测。
-  if (!needsDailyTry && provider !== "modelscope") {
-    return { action: "stay", provider: "deepseek", date: today };
-  }
-
-  // 其余情况都探一次 ModelScope：每天首次（额度刷新），或当前正在用 ModelScope（盯额度）。
-  if (await modelScopeExhausted()) {
-    if (provider !== "deepseek") {
-      const n = await switchToBackup("ModelScope 额度耗尽，切 DeepSeek");
-      await writeState({ resetDate: today, provider: "deepseek", changedAt: new Date().toISOString(), reason: "quota exhausted" });
-      return { action: "fallback", switched: n, date: today };
+  // 每天第一次（含联网恢复后的补跑）：无条件回到第一顺位，把昨天的覆盖全清掉。
+  let resetCleared = 0;
+  if (state.resetDate !== today) {
+    if (provider !== "modelscope") {
+      resetCleared = await switchTo(null, "model-rotation:reset", "每日重置：先用 ModelScope key1 免费额度");
+      provider = "modelscope";
     }
-    // 已是 DeepSeek、但这是今天首次探测：登记额度仍耗尽，明天再试 ModelScope。
-    await writeState({ resetDate: today, provider: "deepseek", changedAt: new Date().toISOString(), reason: "still exhausted" });
-    return { action: "wait", reason: "modelscope exhausted", date: today };
+    await writeState({ resetDate: today, provider, changedAt: new Date().toISOString(), reason: "daily reset" });
   }
 
-  // ModelScope 可用：确保当前在用它（新的一天可能是从 DeepSeek 重置回来）。
-  if (provider !== "modelscope") {
-    const n = await switchToPrimary("每日重置：先用 ModelScope 免费额度");
-    await writeState({ resetDate: today, provider: "modelscope", changedAt: new Date().toISOString(), reason: "daily reset" });
-    return { action: "reset", cleared: n, date: today };
+  // 今天已经确认两把 ModelScope key 都不可用：静静等明天，不再重复探测。
+  if (provider === "deepseek") return { action: "stay", provider, date: today };
+
+  if (provider === "modelscope2") {
+    const p = await probeSecond();
+    if (p.state === "ok") {
+      await writeState({ resetDate: today, provider, changedAt: new Date().toISOString(), reason: "key2 confirmed" });
+      return { action: "stay", provider, date: today };
+    }
+    if (p.state === "unknown") {
+      await writeState({ resetDate: today, provider, changedAt: new Date().toISOString(), reason: "key2 probe failed" });
+      return { action: "wait", reason: `key2 ${describe(p)}`, date: today };
+    }
+    const n = await switchTo(BACKUP, "model-rotation:fallback", `ModelScope key2 ${describe(p)}，切 DeepSeek`);
+    await writeState({ resetDate: today, provider: "deepseek", changedAt: new Date().toISOString(), reason: "key2 unavailable" });
+    return { action: "fallback", from: "modelscope2", switched: n, reason: describe(p), date: today };
   }
-  await writeState({ resetDate: today, provider: "modelscope", changedAt: new Date().toISOString(), reason: "confirmed" });
-  return { action: "stay", provider: "modelscope", date: today };
+
+  // 第一顺位：额度在就留着；不在就探第二把 key。
+  const p1 = await probePrimary();
+  if (p1.state === "ok") {
+    await writeState({ resetDate: today, provider, changedAt: new Date().toISOString(), reason: resetCleared ? "daily reset" : "key1 confirmed" });
+    // 重置当天也顺手探过 key1 了：返回 reset 而不是 stay，日志里才看得出今天动过手。
+    if (resetCleared) return { action: "reset", cleared: resetCleared, provider, date: today };
+    return { action: "stay", provider, date: today };
+  }
+  if (p1.state === "unknown") {
+    await writeState({ resetDate: today, provider, changedAt: new Date().toISOString(), reason: "key1 probe failed" });
+    return { action: "wait", reason: `key1 ${describe(p1)}`, date: today };
+  }
+
+  const p2 = await probeSecond();
+  if (p2.state === "ok") {
+    const n = await switchTo(SECOND, "model-rotation:second", `ModelScope key1 ${describe(p1)}，切第二把 key`);
+    await writeState({ resetDate: today, provider: "modelscope2", changedAt: new Date().toISOString(), reason: "key1 exhausted" });
+    return { action: "second", switched: n, reason: describe(p1), date: today };
+  }
+
+  // key2 额度也没了，或者密钥不可用（例如 403 未绑定阿里云账号）：跳过它去 DeepSeek。
+  const n = await switchTo(BACKUP, "model-rotation:fallback", `key1 ${describe(p1)}；key2 ${describe(p2)}，切 DeepSeek`);
+  await writeState({ resetDate: today, provider: "deepseek", changedAt: new Date().toISOString(), reason: "both modelscope keys unavailable" });
+  return { action: "fallback", from: "modelscope", switched: n, reason: `key2 ${describe(p2)}`, date: today };
 }
 
 export default defineServerModule({
