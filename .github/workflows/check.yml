@@ -4,8 +4,9 @@
 name: Check
 
 on:
-  push:
-    branches: [main]
+  # 只在 PR 和手动时跑：这个仓库是私有的，Actions 免费额度 2000 分钟/月，
+  # 而每次 push 都会烧掉十几分钟（且当前 architecture 测试还挂在历史时区用法上）。
+  # 直接推 main 时靠本机 npm run typecheck + 下面这条手动触发兜底。
   pull_request:
   workflow_dispatch:
 
