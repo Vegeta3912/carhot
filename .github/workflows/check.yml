@@ -4,9 +4,9 @@
 name: Check
 
 on:
-  # 只在 PR 和手动时跑：这个仓库是私有的，Actions 免费额度 2000 分钟/月，
-  # 而每次 push 都会烧掉十几分钟（且当前 architecture 测试还挂在历史时区用法上）。
-  # 直接推 main 时靠本机 npm run typecheck + 下面这条手动触发兜底。
+  # 仓库自 2026-12-02 转公开，Actions 分钟数不再受限，但每次 push 仍会占用十几分钟 runner，
+  # 且 architecture 测试还挂在历史时区用法上（与本仓当前功能无关）。
+  # 因此保持只在 PR 和手动时跑；直接推 main 靠本机 npm run typecheck 兜底。
   pull_request:
   workflow_dispatch:
 
