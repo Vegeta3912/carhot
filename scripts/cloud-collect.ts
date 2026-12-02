@@ -7,7 +7,9 @@ import { collectSource } from "../packages/backend/src/sources/collect.ts";
 
 const KINDS = ["rss", "web_list", "json_list", "bilibili", "autohome"];
 const LIMIT = Number(process.env.CLOUD_COLLECT_LIMIT ?? 80);
-const CONCURRENCY = Number(process.env.CLOUD_COLLECT_CONCURRENCY ?? 4);
+const CONCURRENCY = Number(process.env.CLOUD_COLLECT_CONCURRENCY ?? 6);
+/** 单个信源最长 90 秒。境外 runner 抓国内列表页偶尔会卡住，不能让一次采集拖满 workflow。 */
+const SOURCE_TIMEOUT_MS = Number(process.env.CLOUD_SOURCE_TIMEOUT_MS ?? 90_000);
 
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required (Neon direct connection string)");
 
@@ -17,10 +19,23 @@ const due = await sql<{ id: string; kind: string }[]>`
     AND (next_fetch_at IS NULL OR next_fetch_at <= now())
   ORDER BY next_fetch_at ASC NULLS FIRST LIMIT ${LIMIT}`;
 
+function collectWithTimeout(sourceId: string) {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`source timeout after ${SOURCE_TIMEOUT_MS}ms`)), SOURCE_TIMEOUT_MS);
+  });
+  return Promise.race([collectSource(sourceId), timeout])
+    .finally(() => clearTimeout(timer))
+    .catch((error) => ({
+      sourceId, status: "failed" as const, found: 0, created: 0, revised: 0,
+      error: String(error instanceof Error ? error.message : error).slice(0, 300),
+    }));
+}
+
 const results = [];
 for (let i = 0; i < due.length; i += CONCURRENCY) {
   const batch = due.slice(i, i + CONCURRENCY);
-  const got = await Promise.all(batch.map((s) => collectSource(s.id)));
+  const got = await Promise.all(batch.map((s) => collectWithTimeout(s.id)));
   results.push(...got);
 }
 
