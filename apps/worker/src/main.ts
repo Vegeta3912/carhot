@@ -5,7 +5,7 @@ import { closeDb } from "@aihot/backend/db";
 import { getBoss, stopBoss, workModuleQueues } from "@aihot/backend/jobs/queue";
 import { installModules } from "@aihot/backend/modules";
 import { SERVER_MODULES } from "@aihot/site/modules/server";
-import { registerContentJobs } from "@aihot/backend/jobs/content";
+import { registerContentJobs, registerExtractionJobs } from "@aihot/backend/jobs/content";
 import { registerSourceJobs } from "@aihot/backend/jobs/sources";
 import { registerEventJobs } from "@aihot/backend/jobs/events";
 import { registerNotifyJobs } from "@aihot/backend/jobs/notify";
@@ -20,6 +20,8 @@ assertProductionSecrets([["auth", "IMG_PROXY_SIGN_SECRET"]]);
 await ensureContentTargets();
 const boss = await getBoss();
 await registerContentJobs(boss);
+// 正文抽取永远注册：云端采集模式下本机不抓，但仍要消费云端收集来的稿子。
+await registerExtractionJobs(boss);
 if (process.env.COLLECT_ENABLED === "true") await registerSourceJobs(boss);
 await registerEventJobs(boss);
 await registerNotifyJobs(boss);
