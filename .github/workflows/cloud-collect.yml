@@ -3,9 +3,11 @@ name: Cloud Collect
 # 混合模式的采集端：本机不开机时也按时抓信源，直接写进线上 Neon。
 # 只做采集，不调用模型、不发布；稿件回到本机后由本机 worker 分析，再随每日种子推回 Neon。
 # 与 sync-neon 共用 concurrency 组，避免全量导入时撞车。
+#
+# 触发方式：本仓库自带的 schedule 在 2026-12-02 试过 state=active 但 event=schedule 记录始终为 0，
+# 所以改由 Vegeta3912/carhot-cron 这个仓库（独立 workflow、独立 schedule）定时调 workflow_dispatch。
+# 这里不保留 schedule，避免将来两条链路都生效时重复采集。
 on:
-  schedule:
-    - cron: "15 * * * *"   # 每小时一次；GitHub cron 用 UTC
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -7,9 +7,12 @@ import { collectSource } from "../packages/backend/src/sources/collect.ts";
 
 const KINDS = ["rss", "web_list", "json_list", "bilibili", "autohome"];
 const LIMIT = Number(process.env.CLOUD_COLLECT_LIMIT ?? 80);
-const CONCURRENCY = Number(process.env.CLOUD_COLLECT_CONCURRENCY ?? 6);
-/** 单个信源最长 90 秒。境外 runner 抓国内列表页偶尔会卡住，不能让一次采集拖满 workflow。 */
-const SOURCE_TIMEOUT_MS = Number(process.env.CLOUD_SOURCE_TIMEOUT_MS ?? 90_000);
+const CONCURRENCY = Number(process.env.CLOUD_COLLECT_CONCURRENCY ?? 10);
+/**
+ * 单个信源最长 60 秒。境外 runner 抓国内列表页偶尔会卡住，不能让一次采集拖满 workflow——
+ * 这个仓库是私有的，Actions 每月只有 2000 分钟，一次跑 11 分钟的话一天就烧掉一半。
+ */
+const SOURCE_TIMEOUT_MS = Number(process.env.CLOUD_SOURCE_TIMEOUT_MS ?? 60_000);
 
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required (Neon direct connection string)");
 
