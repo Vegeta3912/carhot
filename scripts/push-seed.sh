@@ -25,6 +25,13 @@ trap 'rm -rf "$TMP"' EXIT
 
 log() { printf '[push-seed] %s\n' "$*"; }
 
+# 全量导入会重建 Neon 的表。先把云端采集、但本机还没有的稿子收回来，
+# 否则这部分只存在于 Neon 的新闻会被下一次导入抹掉。失败就中止，宁可不推。
+if [ -f "$REPO/scripts/cloud-ingest.mjs" ]; then
+  log "回收云端采集的稿件"
+  node --env-file-if-exists=.env "$REPO/scripts/cloud-ingest.mjs"
+fi
+
 # 只排除纯运维日志表；analyses / publications / selected_ledger 等线上展示依赖的表必须保留。
 EXCLUDE=(receipt_attempts receipts job_runs fetch_runs ingest_events delivery_leases deliveries \
          audit_log admin_sessions article_discoveries article_revisions grouping_decisions \

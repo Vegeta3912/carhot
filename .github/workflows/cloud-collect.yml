@@ -1,0 +1,42 @@
+name: Cloud Collect
+
+# 混合模式的采集端：本机不开机时也按时抓信源，直接写进线上 Neon。
+# 只做采集，不调用模型、不发布；稿件回到本机后由本机 worker 分析，再随每日种子推回 Neon。
+# 与 sync-neon 共用 concurrency 组，避免全量导入时撞车。
+on:
+  schedule:
+    - cron: "15 * * * *"   # 每小时一次；GitHub cron 用 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: sync-neon
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --ignore-scripts
+
+      - name: 抓取到点信源
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          MODEL_CALLS_ENABLED: "false"
+          COLLECT_ENABLED: "true"
+          TZ: Asia/Shanghai
+        run: node scripts/cloud-collect.ts
+
+      - name: 核对线上新增
+        if: always()
+        env:
+          PG_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          psql "$PG_URL" -c "select count(*) as articles, max(discovered_at) as newest from articles;"

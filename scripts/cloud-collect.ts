@@ -1,0 +1,47 @@
+// 云端只做采集：在 GitHub Actions 上直接对 Neon 抓取到点信源，不跑模型、不发布。
+// 本机开机后由 modules/cloud-bridge 把这些稿子按原 discovered_at 收回本地，再做分析。
+// 必需环境变量：DATABASE_URL（Neon 直连串）、MODEL_CALLS_ENABLED=false。
+import { closeDb, sql } from "../packages/backend/src/db.ts";
+import { stopBoss } from "../packages/backend/src/jobs/queue.ts";
+import { collectSource } from "../packages/backend/src/sources/collect.ts";
+
+const KINDS = ["rss", "web_list", "json_list", "bilibili", "autohome"];
+const LIMIT = Number(process.env.CLOUD_COLLECT_LIMIT ?? 80);
+const CONCURRENCY = Number(process.env.CLOUD_COLLECT_CONCURRENCY ?? 4);
+
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required (Neon direct connection string)");
+
+const due = await sql<{ id: string; kind: string }[]>`
+  SELECT id, kind FROM sources
+  WHERE enabled AND kind IN ${sql(KINDS)}
+    AND (next_fetch_at IS NULL OR next_fetch_at <= now())
+  ORDER BY next_fetch_at ASC NULLS FIRST LIMIT ${LIMIT}`;
+
+const results = [];
+for (let i = 0; i < due.length; i += CONCURRENCY) {
+  const batch = due.slice(i, i + CONCURRENCY);
+  const got = await Promise.all(batch.map((s) => collectSource(s.id)));
+  results.push(...got);
+}
+
+// collectSource 会给新稿入分析队，但云端没有 worker 消费；队列留着只会占用 pgboss 表，
+// 本机回收时会把 processing_queued_at 清掉重新入队，所以这里直接清掉 created 状态的旧任务。
+const purged = await sql`
+  DELETE FROM pgboss.job
+  WHERE name IN ('content.analyze', 'content.extract-body', 'events.group') AND state = 'created'`;
+
+const summary = {
+  due: due.length,
+  ok: results.filter((r) => r.status === "ok").length,
+  failed: results.filter((r) => r.status === "failed").length,
+  found: results.reduce((n, r) => n + r.found, 0),
+  created: results.reduce((n, r) => n + r.created, 0),
+  revised: results.reduce((n, r) => n + r.revised, 0),
+  purgedJobs: purged.count,
+  failedSources: results.filter((r) => r.status === "failed").map((r) => ({ id: r.sourceId, error: r.error })),
+};
+console.log("CLOUD_COLLECT", JSON.stringify(summary));
+
+await stopBoss();
+await closeDb();
+process.exit(summary.failed > due.length / 2 ? 1 : 0);
