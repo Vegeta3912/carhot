@@ -7,8 +7,7 @@
 // 云端采集会整段静默。watchdog 每 30 分钟看一眼 Neon 里最新稿的年龄，超过阈值就本机调一次
 // workflow_dispatch 把云端踢起来——本机只负责踢，抓取仍然在 runner 上做，数据链路不变。
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import postgres from "postgres";
 import { defineServerModule } from "@aihot/backend/modules";
 import { sql } from "@aihot/backend/db";
@@ -158,16 +157,19 @@ export interface WatchdogResult {
   reason: string;
 }
 
-/** 本机的 GitHub token：优先环境变量，其次 gh CLI 的 hosts.yml（明文，只有本机读得到）。 */
+/** 本机的 GitHub token：优先环境变量，其次调 gh CLI（凭据在 macOS Keychain，hosts.yml 里没有）。 */
 function githubToken(): string | null {
   if (process.env.GH_DISPATCH_TOKEN) return process.env.GH_DISPATCH_TOKEN.trim();
-  try {
-    const yml = readFileSync(join(homedir(), ".config", "gh", "hosts.yml"), "utf8");
-    const m = yml.match(/oauth_token:\s*(\S+)/);
-    return m ? m[1]!.trim() : null;
-  } catch {
-    return null;
+  // launchd 的 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，gh 通常不在里面，逐个探。
+  for (const bin of ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]) {
+    try {
+      const out = execFileSync(bin, ["auth", "token"], { encoding: "utf8", timeout: 5_000 }).trim();
+      if (out) return out;
+    } catch {
+      // 换下一个候选
+    }
   }
+  return null;
 }
 
 /** 距上次成功踢云端的时间；进程内有效，重启后重新计时。 */
