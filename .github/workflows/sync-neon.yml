@@ -1,10 +1,11 @@
 name: Sync Neon
 
-# 把仓库里的分片种子导进线上 Neon 库。
+# 把私有种子仓库里的分片导进线上 Neon 库。
 #
 # 为什么在 GitHub 跑而不是本机跑：本机上行只有 ~100KB/s，190MB 的 SQL 要摊一个多小时，
 # 白天跑会把办公网占满；GitHub 托管 runner 在美境，和 Neon（us-east-2）同区，几分钟导完。
-# 触发方式：本机 scripts/push-seed.sh 推完分片后 `gh workflow run sync-neon.yml`。
+# 触发方式：本机 scripts/push-seed.sh 把分片推到 Vegeta3912/carhot-seed 后调 workflow_dispatch。
+# 种子不进代码仓库：gzip 后的 SQL 无法增量压缩，天天覆盖会让 carhot 的对象库每天涨 36MB。
 
 on:
   workflow_dispatch:
@@ -18,17 +19,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - name: 从私有种子仓库下载分片
+        env:
+          SEED_TOKEN: ${{ secrets.CARHOT_SEED_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SEED_TOKEN:-}" ]; then
+            echo "缺少仓库 secret CARHOT_SEED_TOKEN" >&2
+            exit 1
+          fi
+          mkdir -p /tmp/seed-chunks
+          BASE="https://raw.githubusercontent.com/Vegeta3912/carhot-seed/main"
+          curl -fsSL -H "Authorization: Bearer $SEED_TOKEN" -H "Accept: application/vnd.github.raw" \
+            "$BASE/seed-manifest.json" -o /tmp/seed-manifest.json
+          mapfile -t PARTS < <(python3 -c '
+          import json, pathlib
+          for p in json.loads(pathlib.Path("/tmp/seed-manifest.json").read_text())["parts"]:
+              print(p["name"])')
+          echo "分片 ${#PARTS[@]} 个"
+          for part in "${PARTS[@]}"; do
+            curl -fsSL -H "Authorization: Bearer $SEED_TOKEN" -H "Accept: application/vnd.github.raw" \
+              "$BASE/seed-chunks/$part" -o "/tmp/seed-chunks/$part"
+          done
+          ls -l /tmp/seed-chunks | tail -3
 
       - name: 拼接分片并校验 sha256
         run: |
           python3 - <<'PY'
           import hashlib, json, pathlib
-          m = json.loads(pathlib.Path("deploy/render/seed-manifest.json").read_text())
+          m = json.loads(pathlib.Path("/tmp/seed-manifest.json").read_text())
           out = pathlib.Path("/tmp/seed.sql.gz").open("wb")
           h = hashlib.sha256()
           for part in m["parts"]:
-              buf = (pathlib.Path("deploy/render/seed-chunks") / part["name"]).read_bytes()
+              buf = (pathlib.Path("/tmp/seed-chunks") / part["name"]).read_bytes()
               h.update(buf)
               out.write(buf)
           out.close()

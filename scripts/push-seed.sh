@@ -11,17 +11,21 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
 DB_URL="${LOCAL_DB_URL:-postgres://p30040430206@127.0.0.1:5432/carhot}"
 OWNER_REPO="Vegeta3912/carhot"
 BRANCH="main"
-CHUNK_DIR="$REPO/deploy/render/seed-chunks"
-MANIFEST="$REPO/deploy/render/seed-manifest.json"
+# 种子分片放独立私有仓库：gzip 后的 SQL 无法被 git 增量压缩，天天覆盖推 main 会让
+# carhot 的对象库每天净增 ~36MB。新仓库只装数据，代码仓库保持干净。
+SEED_REPO="Vegeta3912/carhot-seed"
+CHUNK_DIR="$TMP/chunks"
+MANIFEST="$TMP/seed-manifest.json"
 # Neon 线上库连接串（直连端点，勿用 -pooler）。放在仓库根 .neon-url，已 gitignore。
 NEON_URL_FILE="$REPO/.neon-url"
 SHA_FILE="$REPO/.neon-last-sha"
 NEON_SYNC="${NEON_SYNC:-ci}"
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
 
 log() { printf '[push-seed] %s\n' "$*"; }
 
@@ -71,7 +75,7 @@ if [ "$NEON_SYNC" = "local" ]; then
 fi
 
 # 远端 manifest 里记录了上次的 sha256；一样就跳过，避免无意义地重传 40MB。
-REMOTE_SHA=$(gh api "repos/$OWNER_REPO/contents/deploy/render/seed-manifest.json?ref=$BRANCH" \
+REMOTE_SHA=$(gh api "repos/$SEED_REPO/contents/seed-manifest.json?ref=$BRANCH" \
   --jq '.content' 2>/dev/null | base64 -d 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha256",""))' 2>/dev/null || true)
 if [ "$REMOTE_SHA" = "$LOCAL_SHA" ]; then
   log "仓库种子已是最新 ($LOCAL_SHA)，跳过推送"
@@ -79,10 +83,10 @@ if [ "$REMOTE_SHA" = "$LOCAL_SHA" ]; then
 fi
 
 log "切分 4MB 分片"
-rm -rf "$CHUNK_DIR" && mkdir -p "$CHUNK_DIR"
+mkdir -p "$CHUNK_DIR"
 split -b 4m "$TMP/seed.sql.gz" "$CHUNK_DIR/part-"
 
-log "逐片上传 GitHub"
+log "逐片上传种子仓库 $SEED_REPO"
 declare -a TREE_ENTRIES=()
 for f in "$CHUNK_DIR"/part-*; do
   name=$(basename "$f")
@@ -90,9 +94,9 @@ for f in "$CHUNK_DIR"/part-*; do
 import json,base64,sys
 print(json.dumps({"content":base64.b64encode(open(sys.argv[1],"rb").read()).decode(),"encoding":"base64"}))
 ' "$f")
-  sha=$(gh api "repos/$OWNER_REPO/git/blobs" --method POST --input <(printf '%s' "$json") --jq '.sha')
+  sha=$(gh api "repos/$SEED_REPO/git/blobs" --method POST --input <(printf '%s' "$json") --jq '.sha')
   [ -n "$sha" ] || { log "上传失败: $name"; exit 1; }
-  TREE_ENTRIES+=("{\"path\":\"deploy/render/seed-chunks/$name\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$sha\"}")
+  TREE_ENTRIES+=("{\"path\":\"seed-chunks/$name\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$sha\"}")
   log "  $name $sha"
 done
 
@@ -107,30 +111,23 @@ PY
 MANIFEST_SHA=$(python3 -c '
 import json,sys
 print(json.dumps({"content":open(sys.argv[1]).read(),"encoding":"utf-8"}))
-' "$MANIFEST" | gh api "repos/$OWNER_REPO/git/blobs" --method POST --input /dev/stdin --jq '.sha')
-TREE_ENTRIES+=("{\"path\":\"deploy/render/seed-manifest.json\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$MANIFEST_SHA\"}")
-
-# entrypoint 的拼接逻辑也一并推上去（只在首次或改动时变；无变化则 blob sha 相同，无害）。
-ENTRYSHA=$(python3 -c '
-import json,sys
-print(json.dumps({"content":open(sys.argv[1]).read(),"encoding":"utf-8"}))
-' deploy/render/entrypoint.sh | gh api "repos/$OWNER_REPO/git/blobs" --method POST --input /dev/stdin --jq '.sha')
-TREE_ENTRIES+=("{\"path\":\"deploy/render/entrypoint.sh\",\"mode\":\"100755\",\"type\":\"blob\",\"sha\":\"$ENTRYSHA\"}")
+' "$MANIFEST" | gh api "repos/$SEED_REPO/git/blobs" --method POST --input /dev/stdin --jq '.sha')
+TREE_ENTRIES+=("{\"path\":\"seed-manifest.json\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$MANIFEST_SHA\"}")
 
 log "创建 tree / commit"
-BASE=$(gh api "repos/$OWNER_REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
+BASE=$(gh api "repos/$SEED_REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
 TREE_JSON=$(printf '%s\n' "${TREE_ENTRIES[@]}" | python3 -c '
 import sys,json
 print(json.dumps({"base_tree":sys.argv[1],"tree":[json.loads(l) for l in sys.stdin if l.strip()]}))
 ' "$BASE")
-NEWTREE=$(gh api "repos/$OWNER_REPO/git/trees" --method POST --input <(printf '%s' "$TREE_JSON") --jq '.sha')
+NEWTREE=$(gh api "repos/$SEED_REPO/git/trees" --method POST --input <(printf '%s' "$TREE_JSON") --jq '.sha')
 COMMIT=$(python3 -c '
 import json,sys
-print(json.dumps({"message":"chore: 刷新 Render 种子 "+sys.argv[1],"tree":sys.argv[2],"parents":[sys.argv[3]]}))
-' "$(date +%F)" "$NEWTREE" "$BASE" | gh api "repos/$OWNER_REPO/git/commits" --method POST --input /dev/stdin --jq '.sha')
-gh api "repos/$OWNER_REPO/git/refs/heads/$BRANCH" --method POST --input <(printf '{"sha":"%s"}' "$COMMIT") >/dev/null
+print(json.dumps({"message":"chore: 刷新种子 "+sys.argv[1],"tree":sys.argv[2],"parents":[sys.argv[3]]}))
+' "$(date +%F)" "$NEWTREE" "$BASE" | gh api "repos/$SEED_REPO/git/commits" --method POST --input /dev/stdin --jq '.sha')
+gh api "repos/$SEED_REPO/git/refs/heads/$BRANCH" --method POST --input <(printf '{"sha":"%s"}' "$COMMIT") >/dev/null
 
-log "完成 commit ${COMMIT}"
+log "完成 commit ${COMMIT}（$SEED_REPO）"
 
 # 种子进了仓库，让 runner 把数据导进 Neon（站点读的就是这个库，不需要重新部署）。
 log "触发 GitHub Actions 导入 Neon"
