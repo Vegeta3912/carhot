@@ -12,6 +12,7 @@ import { join } from "node:path";
 import postgres from "postgres";
 import { defineServerModule } from "@aihot/backend/modules";
 import { sql } from "@aihot/backend/db";
+import { collectSource } from "@aihot/backend/sources/collect";
 
 const LOOKBACK_DAYS = Number(process.env.CLOUD_INGEST_LOOKBACK_DAYS ?? 5);
 const BATCH = Number(process.env.CLOUD_INGEST_BATCH ?? 300);
@@ -19,6 +20,18 @@ const WATCHDOG_STALE_MINUTES = Number(process.env.CLOUD_WATCHDOG_STALE_MINUTES ?
 const WATCHDOG_COOLDOWN_MS = Number(process.env.CLOUD_WATCHDOG_COOLDOWN_MINUTES ?? 45) * 60_000;
 const DISPATCH_OWNER_REPO = process.env.CLOUD_DISPATCH_REPO ?? "Vegeta3912/carhot";
 const DISPATCH_WORKFLOW = process.env.CLOUD_DISPATCH_WORKFLOW ?? "cloud-collect.yml";
+
+/**
+ * 境外 runner 长期抓不到的内地源（每轮固定 90 秒超时或选择器失效），本机直连这些站是正常的。
+ * 由 watchdog 在本机顺带补抓，写本地库后随每日种子合入 Neon。
+ */
+const MAINLAND_FALLBACK = (process.env.CLOUD_MAINLAND_SOURCES
+  ?? "web-autohome-news,web-gasgoo,web-ithome-auto,web-d1ev-news,bilibili-car-channels")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+const FALLBACK_CONCURRENCY = Number(process.env.CLOUD_MAINLAND_CONCURRENCY ?? 3);
+const FALLBACK_TIMEOUT_MS = Number(process.env.CLOUD_MAINLAND_TIMEOUT_MS ?? 120_000);
 
 interface CloudArticle {
   id: string;
@@ -219,10 +232,66 @@ export async function watchdogCloudCollect(): Promise<WatchdogResult> {
   }
 }
 
+export interface FallbackResult {
+  due: number;
+  ok: number;
+  failed: number;
+  created: number;
+  errors: string[];
+}
+
+/**
+ * 本机补抓内地源：只处理 MAINLAND_FALLBACK 名单里到点的源。
+ * collectSource 自己会推进 next_fetch_at，所以不会每 20 分钟重复抓同一批。
+ */
+export async function collectMainlandFallback(): Promise<FallbackResult> {
+  const due = await sql<{ id: string }[]>`
+    SELECT id FROM sources
+    WHERE enabled AND id IN ${sql(MAINLAND_FALLBACK)}
+      AND (next_fetch_at IS NULL OR next_fetch_at <= now())
+    ORDER BY next_fetch_at ASC NULLS FIRST`;
+
+  const result: FallbackResult = { due: due.length, ok: 0, failed: 0, created: 0, errors: [] };
+
+  for (let i = 0; i < due.length; i += FALLBACK_CONCURRENCY) {
+    const batch = due.slice(i, i + FALLBACK_CONCURRENCY);
+    const got = await Promise.all(batch.map(async (s) => {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        const run = await Promise.race([
+          collectSource(s.id),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`source timeout after ${FALLBACK_TIMEOUT_MS}ms`)), FALLBACK_TIMEOUT_MS);
+          }),
+        ]);
+        return { id: s.id, ok: run.status === "ok", created: run.created ?? 0, error: null as string | null };
+      } catch (error) {
+        return {
+          id: s.id, ok: false, created: 0,
+          error: String(error instanceof Error ? error.message : error).slice(0, 200),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }));
+    for (const g of got) {
+      if (g.ok) {
+        result.ok += 1;
+        result.created += g.created;
+      } else {
+        result.failed += 1;
+        result.errors.push(`${g.id}: ${g.error}`);
+      }
+    }
+  }
+  return result;
+}
+
 export default defineServerModule({
   name: "cloud-bridge",
   schedules: [
     { name: "cloud.ingest", cron: "*/15 * * * *", missed: "once", run: ingestCloudArticles },
     { name: "cloud.watchdog", cron: "*/30 * * * *", missed: "once", run: watchdogCloudCollect },
+    { name: "cloud.mainland", cron: "*/20 * * * *", missed: "once", run: collectMainlandFallback },
   ],
 });
