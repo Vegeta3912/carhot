@@ -2,13 +2,23 @@
 // 保留云端采集时的 discovered_at，避免超过 48 小时被判 backfill。之后由本机原有的
 // content.sweep 做模型分析、发布，再随每日种子把结果写回 Neon。
 // 本机不再自己采集：.env 的 COLLECT_ENABLED=false，sources.* 定时项不会注册。
+//
+// 2026-12-02 起另加一个 watchdog：GitHub 的 schedule 在两个仓库上都不触发（12 小时跨 12 个整点 0 次），
+// 云端采集会整段静默。watchdog 每 30 分钟看一眼 Neon 里最新稿的年龄，超过阈值就本机调一次
+// workflow_dispatch 把云端踢起来——本机只负责踢，抓取仍然在 runner 上做，数据链路不变。
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import postgres from "postgres";
 import { defineServerModule } from "@aihot/backend/modules";
 import { sql } from "@aihot/backend/db";
 
 const LOOKBACK_DAYS = Number(process.env.CLOUD_INGEST_LOOKBACK_DAYS ?? 5);
 const BATCH = Number(process.env.CLOUD_INGEST_BATCH ?? 300);
+const WATCHDOG_STALE_MINUTES = Number(process.env.CLOUD_WATCHDOG_STALE_MINUTES ?? 120);
+const WATCHDOG_COOLDOWN_MS = Number(process.env.CLOUD_WATCHDOG_COOLDOWN_MINUTES ?? 45) * 60_000;
+const DISPATCH_OWNER_REPO = process.env.CLOUD_DISPATCH_REPO ?? "Vegeta3912/carhot";
+const DISPATCH_WORKFLOW = process.env.CLOUD_DISPATCH_WORKFLOW ?? "cloud-collect.yml";
 
 interface CloudArticle {
   id: string;
@@ -128,9 +138,91 @@ export async function ingestCloudArticles(): Promise<IngestResult> {
   }
 }
 
+export interface WatchdogResult {
+  newest: string | null;
+  staleMinutes: number | null;
+  kicked: boolean;
+  reason: string;
+}
+
+/** 本机的 GitHub token：优先环境变量，其次 gh CLI 的 hosts.yml（明文，只有本机读得到）。 */
+function githubToken(): string | null {
+  if (process.env.GH_DISPATCH_TOKEN) return process.env.GH_DISPATCH_TOKEN.trim();
+  try {
+    const yml = readFileSync(join(homedir(), ".config", "gh", "hosts.yml"), "utf8");
+    const m = yml.match(/oauth_token:\s*(\S+)/);
+    return m ? m[1]!.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 距上次成功踢云端的时间；进程内有效，重启后重新计时。 */
+let lastKickAt = 0;
+
+/**
+ * 云端采集的看门狗：Neon 里最新稿超过 WATCHDOG_STALE_MINUTES 分钟没动，就调一次 workflow_dispatch。
+ * 冷却期内不重复踢，避免云端真挂时每 30 分钟堆一堆排队运行。
+ */
+export async function watchdogCloudCollect(): Promise<WatchdogResult> {
+  const url = cloudUrl();
+  if (!url) return { newest: null, staleMinutes: null, kicked: false, reason: "no-cloud-url" };
+
+  const cloud = postgres(url, {
+    max: 1, idle_timeout: 10, connect_timeout: 10, onnotice: () => {},
+    connection: { jit: "off" },
+  });
+  try {
+    const [row] = await cloud<{ newest: Date | null }[]>`SELECT max(discovered_at) AS newest FROM articles`;
+    const newest = row?.newest ?? null;
+    if (!newest) return { newest: null, staleMinutes: null, kicked: false, reason: "no-articles" };
+
+    const staleMinutes = Math.round((Date.now() - newest.getTime()) / 60_000);
+    if (staleMinutes <= WATCHDOG_STALE_MINUTES) {
+      return { newest: newest.toISOString(), staleMinutes, kicked: false, reason: "fresh" };
+    }
+    if (Date.now() - lastKickAt < WATCHDOG_COOLDOWN_MS) {
+      return { newest: newest.toISOString(), staleMinutes, kicked: false, reason: "cooldown" };
+    }
+    const token = githubToken();
+    if (!token) return { newest: newest.toISOString(), staleMinutes, kicked: false, reason: "no-token" };
+
+    const resp = await fetch(
+      `https://api.github.com/repos/${DISPATCH_OWNER_REPO}/actions/workflows/${DISPATCH_WORKFLOW}/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ref: "main" }),
+      },
+    );
+    if (resp.ok) lastKickAt = Date.now();
+    return {
+      newest: newest.toISOString(),
+      staleMinutes,
+      kicked: resp.ok,
+      reason: resp.ok ? "dispatched" : `http-${resp.status}`,
+    };
+  } catch (error) {
+    return {
+      newest: null,
+      staleMinutes: null,
+      kicked: false,
+      reason: `error: ${String(error instanceof Error ? error.message : error).slice(0, 200)}`,
+    };
+  } finally {
+    await cloud.end({ timeout: 5 });
+  }
+}
+
 export default defineServerModule({
   name: "cloud-bridge",
   schedules: [
     { name: "cloud.ingest", cron: "*/15 * * * *", missed: "once", run: ingestCloudArticles },
+    { name: "cloud.watchdog", cron: "*/30 * * * *", missed: "once", run: watchdogCloudCollect },
   ],
 });

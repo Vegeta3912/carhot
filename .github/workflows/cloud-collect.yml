@@ -4,10 +4,16 @@ name: Cloud Collect
 # 只做采集，不调用模型、不发布；稿件回到本机后由本机 worker 分析，再随每日种子推回 Neon。
 # 与 sync-neon 共用 concurrency 组，避免全量导入时撞车。
 #
-# 触发方式：本仓库自带的 schedule 在 2026-12-02 试过 state=active 但 event=schedule 记录始终为 0，
-# 所以改由 Vegeta3912/carhot-cron 这个仓库（独立 workflow、独立 schedule）定时调 workflow_dispatch。
-# 这里不保留 schedule，避免将来两条链路都生效时重复采集。
+# 触发方式：两条并行，互为备份。
+# 1) 本仓库自带 schedule —— 2026-12-02 私有仓库期间实测 event=schedule 记录始终为 0；
+#    同日仓库转公开后在这里重新启用，验证公开仓库的 schedule 是否恢复正常。
+# 2) Vegeta3912/carhot-cron 的 schedule 调 workflow_dispatch —— 该仓库 2026-12-02 20:44 建好后
+#    到次日 08:30 跨 12 个整点同样一次未触发，说明不只是本仓库的问题。
+# 两路同时生效不会重复入库：concurrency 组会把并发的运行串行化，先跑的那次推进 next_fetch_at，
+# 后跑的 due 为 0，只是空转几分钟 runner；公开仓库的分钟数不限额，这个代价可以接受。
 on:
+  schedule:
+    - cron: "5 * * * *"
   workflow_dispatch:
 
 concurrency:
