@@ -21,6 +21,24 @@ import { arrangeDaily, candidates, dailyEdition, periodEntries, sectionOf, SECTI
 export const REPORT_VERSION = promptVersion("report-period", "report-period-sections", "report-period-no-sections");
 
 /**
+ * A daily whose window had nothing judged cannot become non-empty later: the window is closed.
+ * Remember those issues so the half-hourly run stops retrying them and flooding the log. The first
+ * failure is still reported, and removing this setting makes the site reconsider every skipped day.
+ */
+const EMPTY_SKIPS_KEY = "reports.empty-skips";
+
+async function emptySkips(): Promise<Set<string>> {
+  const [row] = await sql<{ value: string[] }[]>`SELECT value FROM settings WHERE key = ${EMPTY_SKIPS_KEY}`;
+  return new Set(Array.isArray(row?.value) ? row.value : []);
+}
+
+async function rememberEmptySkip(key: string): Promise<void> {
+  await sql`
+    INSERT INTO settings (key, value, updated_by) VALUES (${EMPTY_SKIPS_KEY}, ${sql.json([key])}, 'reports')
+    ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value, updated_at = now()`;
+}
+
+/**
  * The masthead's figures, counted in events: sources over every report its entries cite; releases
  * (`modelsReleased`, its public name) are the entries of the pack's headline launch kind (RELEASE: its
  * category and its tag, so not a ranking or a test) that a maker announced itself, new that day. An
@@ -313,11 +331,12 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
   // Weeklies and monthlies sum up dailies: a period that ended before the site's first daily has nothing to sum
   // up and is not due (a site started mid-month would otherwise fail that month's issue on every run).
   const [{ first: firstDaily }] = await sql<{ first: string | null }[]>`SELECT min(key) AS first FROM reports WHERE kind = 'daily'`;
+  const skipped = await emptySkips();
   kinds: for (const k of kinds) {
     const have = new Set((await sql<{ key: string }[]>`SELECT key FROM reports WHERE kind = ${k.kind}`).map((r) => r.key));
     const first = [...have].sort()[0] ?? k.due;
     for (let key = first; key <= k.due; key = k.next(key)) {
-      if (have.has(key)) continue;
+      if (have.has(key) || skipped.has(`${k.kind}:${key}`)) continue;
       if (k.kind !== "daily" && (!firstDaily || k.end(key) < firstDaily)) continue;
       if (shutdownSignal.signal.aborted || generated.length >= limit) break kinds;
       try {
@@ -325,6 +344,11 @@ export async function composeDueReports(now = new Date(), limit = 8): Promise<{ 
       } catch (error) {
         // An issue interrupted by the stop is not a failure: it is written after the restart.
         if (shutdownSignal.signal.aborted) break kinds;
+        // A closed daily window with no judged item will never fill up. Report it once, then skip it.
+        if (k.kind === "daily" && error instanceof Error && /nothing judged in its window/.test(error.message)) {
+          await rememberEmptySkip(`${k.kind}:${key}`);
+          skipped.add(`${k.kind}:${key}`);
+        }
         failed.push(`${k.kind}:${key}`);
         console.error(JSON.stringify({ level: "error", msg: "report failed", report: `${k.kind}:${key}`, error: logError(error) }));
       }

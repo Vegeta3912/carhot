@@ -22,6 +22,7 @@ before(async () => {
 beforeEach(async () => {
   await sql`DELETE FROM reports`;
   await sql`DELETE FROM articles WHERE source_id = ${SOURCE}`;
+  await sql`DELETE FROM settings WHERE key = 'reports.empty-skips'`;
 });
 after(async () => { await provider.close(); await stopBoss(); await closeDb(); });
 
@@ -99,6 +100,22 @@ test("empty older gaps cannot starve a later daily, weekly or monthly, and failu
   for (const [kind, key] of [["daily", "2024-02-02"], ["weekly", "2024-W04"], ["monthly", "2024-01"]]) {
     assert.ok(await report(kind!, key!), `${kind} ${key} was recovered past the empty gaps`);
   }
+});
+
+test("an empty daily gap fails once, then stays quiet instead of retrying every half hour", async () => {
+  await item("2024-02-01");
+  await sql`INSERT INTO reports (kind, key, window_start, window_end, content, generated_at)
+    VALUES ('daily', '2024-02-01', now(), now(), ${sql.json({ date: "2024-02-01", sections: [{ label: "行业动态", items: [] }] })}, now())`;
+  await item("2024-02-04");
+
+  // The first run still reports the empty days: operators must see the gap.
+  await assert.rejects(composeDueReports(editionAt("daily", "2024-02-04", 3600)), /reports: daily:2024-02-02, daily:2024-02-03 failed/);
+  await report("daily", "2024-02-04");
+
+  // Later runs neither retry the empty days nor log them again.
+  const calls = provider.hits();
+  assert.deepEqual(await composeDueReports(editionAt("daily", "2024-02-04", 3600)), { generated: [], failed: [] });
+  assert.equal(provider.hits(), calls);
 });
 
 test("a week or month that ended before the first daily is not due, so a site started mid-month runs clean", async () => {
