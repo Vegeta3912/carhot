@@ -1,0 +1,67 @@
+name: Static Mirror
+
+on:
+  workflow_run:
+    workflows: ["Sync Neon"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: static-mirror
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取源码
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: src
+
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/package-lock.json
+
+      - name: 装依赖
+        working-directory: src
+        run: npm ci --ignore-scripts
+
+      - name: 生成静态页
+        working-directory: src
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          MIRROR_OUT: ${{ runner.temp }}/mirror
+        run: node scripts/build-static-mirror.mjs
+
+      - name: 取 Pages 分支
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: pages
+
+      - name: 替换页面
+        run: |
+          find pages -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R "${RUNNER_TEMP}/mirror/." pages/
+          touch pages/.nojekyll
+
+      - name: 提交
+        working-directory: pages
+        run: |
+          git config user.name "CarHOT Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "没有改动，跳过提交"
+          else
+            git commit -m "刷新静态镜像 ${GITHUB_RUN_NUMBER}"
+            git push origin gh-pages
+          fi
